@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Button short-press now waters for 5 s** (`pump_run_for(BUTTON_PUMP_PULSE_S)`, a timed
+  auto-off pulse) instead of a latching on/off toggle; pressing again mid-run cancels it.
+  The RGB LED shows cyan (`LED_STATE_PUMPING`) for the pulse duration and the blue LED
+  blinks on the press. Double-press still toggles auto-water; long-press still factory-resets.
+
 ### Fixed — post-implementation adversarial review (2026-07-15)
 - **Deadlock:** the pump state callback was fired while holding the control mutex,
   inverting lock order against the Zigbee stack lock — could wedge with the pump ON.

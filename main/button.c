@@ -2,7 +2,8 @@
  * button.c — BOOT/user button on GPIO9 (active-LOW, external + internal pull-up).
  *
  * Gestures (thresholds from app_config.h):
- *   - short single press (<LONGPRESS, no second press) -> toggle pump
+ *   - short single press (<LONGPRESS, no second press) -> water for BUTTON_PUMP_PULSE_S
+ *                                                          seconds (or cancel if running)
  *   - double press (two press-downs within DOUBLECLICK) -> toggle auto-water + report
  *   - long press (held >=LONGPRESS)                     -> Zigbee factory reset
  *
@@ -140,10 +141,16 @@ static void button_task(void *arg)
             zigbee_report_auto(scheduler_is_enabled());
             /* the second press is still held; its release wakes the idle loop, where the
              * debounce guard sees "not pressed" and discards it — no spurious action. */
+        } else if (pump_is_on()) {
+            /* a run is in progress (button pulse / auto / Zigbee) -> let the button cancel it */
+            ESP_LOGI(TAG, "short-press -> pump OFF (cancel)");
+            pump_set(false);       /* fires the state cb -> LED cyan off + Zigbee report */
         } else {
-            bool on = !pump_is_on();
-            ESP_LOGI(TAG, "short-press -> pump %s", on ? "ON" : "OFF");
-            pump_set(on);          /* pump_set fires the state cb -> LED + Zigbee report */
+            /* "water the plant now": a timed pulse that auto-stops after BUTTON_PUMP_PULSE_S.
+             * pump_run_for() still enforces max-runtime / min-off / dry-run and drives the
+             * RGB to LED_STATE_PUMPING (cyan) for the duration via the pump state callback. */
+            ESP_LOGI(TAG, "short-press -> pump ON for %us", BUTTON_PUMP_PULSE_S);
+            pump_run_for(BUTTON_PUMP_PULSE_S);
         }
     }
 }

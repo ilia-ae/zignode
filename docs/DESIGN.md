@@ -124,7 +124,7 @@ interval-based auto-watering; wall-clock schedules are done in Home Assistant
 | `moisture.[ch]` | ADC oneshot on the free Grove pin, calibration, %; hysteresis handled by scheduler. |
 | `scheduler.[ch]` | Interval auto-watering gated by moisture + all pump safety. |
 | `status_led.[ch]` | WS2812 (power-enable GPIO10 + data GPIO11) state colors; blue LED activity. |
-| `button.[ch]` | GPIO9: short=toggle pump, double=toggle auto-water, long(>3s)=factory reset. |
+| `button.[ch]` | GPIO9: short=water 5 s pulse (or cancel), double=toggle auto-water, long(>3s)=factory reset. |
 | `nvs_store.[ch]` | Persist `pump_settings_t`. |
 | `zigbee_device.[ch]` | Stack init, endpoints/clusters, action handler, reporting, OTA client. |
 
