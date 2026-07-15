@@ -17,8 +17,10 @@
 #include "esp_err.h"
 
 typedef enum {
-    PUMP_MODE_RELAY      = 0,   /* drive G2 active-LOW  */
-    PUMP_MODE_TRANSISTOR = 1,   /* drive G1 active-HIGH */
+    PUMP_MODE_RELAY      = 0,   /* drive G2 active-LOW only  (G1 parked off; frees G1 for moisture) */
+    PUMP_MODE_TRANSISTOR = 1,   /* drive G1 active-HIGH only (G2 parked off; frees G2 for moisture) */
+    PUMP_MODE_BOTH       = 2,   /* drive BOTH G1+G2 together — "universal": whichever driver is wired
+                                 * actuates the pump. No free Grove pin, so moisture is auto-disabled. */
 } pump_mode_t;
 
 /* Read-only status flags (custom cluster 0xFC00 attr 0x0008). */

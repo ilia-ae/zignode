@@ -21,6 +21,7 @@
 #include "button.h"
 #include "nvs_store.h"
 #include "zigbee_device.h"
+#include "ir_blaster.h"
 
 static const char *TAG = "app";
 
@@ -105,6 +106,11 @@ void app_main(void)
 
     /* 7. Physical button. */
     TRY(button_init(), "button");
+
+    /* 7b. IR transmitter (optional; on-board IR LED, GPIO3). */
+#if CONFIG_PUMP_ENABLE_IR
+    TRY(ir_blaster_init(), "ir");
+#endif
 
     /* 8. Wire the pump state callback (LED + Zigbee reporting). */
     pump_register_state_cb(on_pump_state);

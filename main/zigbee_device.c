@@ -18,6 +18,7 @@
 #include "moisture.h"
 #include "nvs_store.h"
 #include "status_led.h"
+#include "ir_blaster.h"
 
 #include <string.h>
 #include "sdkconfig.h"
@@ -124,6 +125,8 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u16 = g_settings.moist_raw_air;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_AIR,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u16 = g_settings.moist_raw_water; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_WATER, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u8  = (uint8_t)g_settings.mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+    u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IR_NEC,           ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
 
     return cl;
 }
@@ -234,12 +237,6 @@ static esp_zb_ep_list_t *build_endpoints(void)
     };
     esp_zb_ep_list_add_ep(ep_list, create_onoff_ep(), ep_auto);
 
-    esp_zb_endpoint_config_t ep_mode = {
-        .endpoint = EP_MODE, .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
-        .app_device_id = HA_ON_OFF_OUTPUT_DEVICE_ID, .app_device_version = 0,
-    };
-    esp_zb_ep_list_add_ep(ep_list, create_onoff_ep(), ep_mode);
-
     esp_zb_endpoint_config_t ep_soil = {
         .endpoint = EP_SOIL, .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
         .app_device_id = HUMIDITY_SENSOR_DEVICE_ID, .app_device_version = 0,
@@ -315,14 +312,6 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             g_settings.auto_enabled = on;
             pump_settings_save_field();
             break;
-        case EP_MODE: {
-            pump_mode_t m = on ? PUMP_MODE_TRANSISTOR : PUMP_MODE_RELAY;
-            pump_set_mode(m);
-            moisture_on_mode_change(m);
-            g_settings.mode = m;
-            pump_settings_save_field();
-            break;
-        }
         default: break;
         }
         return ESP_OK;
@@ -352,6 +341,19 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
         case ATTR_MOIST_RAW_WATER:
             g_settings.moist_raw_water = *(uint16_t *)val;
             moisture_set_calibration(g_settings.moist_raw_air, g_settings.moist_raw_water); break;
+        case ATTR_PUMP_MODE: {
+            pump_mode_t m = (pump_mode_t)(*(uint8_t *)val);
+            if (m > PUMP_MODE_BOTH) m = PUMP_MODE_BOTH;
+            pump_set_mode(m);
+            moisture_on_mode_change(m);
+            g_settings.mode = m;
+            break;
+        }
+        case ATTR_IR_NEC: {
+            uint32_t code = *(uint32_t *)val;   /* (address<<16)|command */
+            ir_send_nec((uint16_t)(code >> 16), (uint16_t)(code & 0xFFFF));
+            return ESP_OK;                      /* transient action — do not persist */
+        }
         default:
             return ESP_OK;   /* unknown / read-only attr */
         }
@@ -534,16 +536,6 @@ void zigbee_report_auto(bool enabled)
     uint8_t v = enabled ? 1 : 0;
     esp_zb_lock_acquire(portMAX_DELAY);
     esp_zb_zcl_set_attribute_val(EP_AUTOWATER, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
-        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, &v, false);
-    esp_zb_lock_release();
-}
-
-void zigbee_report_mode(bool transistor)
-{
-    if (!s_stack_started) return;
-    uint8_t v = transistor ? 1 : 0;
-    esp_zb_lock_acquire(portMAX_DELAY);
-    esp_zb_zcl_set_attribute_val(EP_MODE, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, &v, false);
     esp_zb_lock_release();
 }

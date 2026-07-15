@@ -54,13 +54,30 @@ static uint16_t effective_cap_s(void)
  * the inactive mode's pin at its OFF level. This is the only place pins are driven. */
 static void drive_pins(bool on)
 {
-    if (s_mode == PUMP_MODE_RELAY) {
-        gpio_set_level(PUMP_TRANSISTOR_PIN, TRANSISTOR_OFF_LEVEL);              /* park FET off  */
-        gpio_set_level(PUMP_RELAY_PIN, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);  /* active-low     */
-    } else {
-        gpio_set_level(PUMP_RELAY_PIN, RELAY_OFF_LEVEL);                         /* park relay off */
+    switch (s_mode) {
+    case PUMP_MODE_RELAY:
+        gpio_set_level(PUMP_TRANSISTOR_PIN, TRANSISTOR_OFF_LEVEL);               /* park FET off    */
+        gpio_set_level(PUMP_RELAY_PIN, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);   /* active-low       */
+        break;
+    case PUMP_MODE_TRANSISTOR:
+        gpio_set_level(PUMP_RELAY_PIN, RELAY_OFF_LEVEL);                          /* park relay off   */
         gpio_set_level(PUMP_TRANSISTOR_PIN, on ? TRANSISTOR_ON_LEVEL : TRANSISTOR_OFF_LEVEL); /* active-high */
+        break;
+    case PUMP_MODE_BOTH:
+    default:
+        /* Universal: drive BOTH drivers together. Whichever one is physically wired to the
+         * pump actuates it; the other simply has nothing connected. Both are still mutually
+         * consistent (both ON or both OFF) — there is never a live/parked split here. */
+        gpio_set_level(PUMP_RELAY_PIN, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
+        gpio_set_level(PUMP_TRANSISTOR_PIN, on ? TRANSISTOR_ON_LEVEL : TRANSISTOR_OFF_LEVEL);
+        break;
     }
+}
+
+/* Human-readable mode name for logs. */
+static const char *mode_name(pump_mode_t m)
+{
+    return m == PUMP_MODE_RELAY ? "relay(G2)" : m == PUMP_MODE_TRANSISTOR ? "transistor(G1)" : "both(G1+G2)";
 }
 
 /* Arm the hard max-runtime watchdog. On failure, FAIL SAFE: kill the pump rather than
@@ -110,8 +127,7 @@ static esp_err_t set_locked(bool on)
 
         esp_err_t err = arm_watchdog_locked();         /* fails safe (drives OFF) on error */
         if (err != ESP_OK) return err;
-        ESP_LOGI(TAG, "pump ON (mode=%s, cap=%us)",
-                 s_mode == PUMP_MODE_RELAY ? "relay" : "transistor", (unsigned)s_run_limit_s);
+        ESP_LOGI(TAG, "pump ON (mode=%s, cap=%us)", mode_name(s_mode), (unsigned)s_run_limit_s);
     } else {
         esp_timer_stop(s_maxrun_timer);
         drive_pins(false);
@@ -194,7 +210,7 @@ esp_err_t pump_set_mode(pump_mode_t mode)
         set_locked(false);       /* force BOTH pins OFF before switching driver */
         s_mode = mode;
         drive_pins(false);       /* park the newly-selected mode's pins at OFF */
-        ESP_LOGI(TAG, "mode -> %s", mode == PUMP_MODE_RELAY ? "relay(G2)" : "transistor(G1)");
+        ESP_LOGI(TAG, "mode -> %s", mode_name(mode));
         changed = true;
     }
     on = s_on; fl = s_flags; cb = s_cb;

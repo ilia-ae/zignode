@@ -30,4 +30,13 @@ menu "Plant Pump (M5NanoH2)"
             Adds the ZCL OTA Upgrade cluster (client) to the pump endpoint. Requires
             the dual-slot partition table (ota_0/ota_1) and a Zigbee OTA image server.
 
+    config PUMP_ENABLE_IR
+        bool "Enable IR (infrared) NEC transmitter on GPIO3"
+        default y
+        help
+            Drives the on-board IR LED (GPIO3) via RMT to transmit NEC remote codes,
+            triggered by writing the custom config cluster attribute 0x000A (ir_nec)
+            over Zigbee. GPIO3 is also ADC1_CH2 — do not also route the moisture
+            sensor there while IR is enabled.
+
 endmenu

@@ -16,7 +16,7 @@ USB-Serial-JTAG** (GPIO26/27), no UART bridge.
 | **G1** (Grove white) | GPIO1 | ADC1_CH0 | Transistor/MOSFET gate — **active-HIGH** (HIGH = pump ON). Also moisture ADC in relay mode. |
 | **G2** (Grove yellow) | GPIO2 | ADC1_CH1 | Relay `IN` — **active-LOW** (LOW = pump ON). Also moisture ADC in transistor mode. |
 | 5V / GND (Grove) | — | — | Sensor / relay module power + ground. |
-| G3 | GPIO3 | ADC1_CH2 | On-board **IR LED** (optional feature). |
+| G3 | GPIO3 | ADC1_CH2 | On-board **IR LED** (`board_pins.h` `PIN_IR`) — NEC transmit via 0xFC00 attr `0x000A ir_nec`. |
 | G4 | GPIO4 | — | On-board **blue LED** (active-HIGH) — activity blink. |
 | G9 | GPIO9 | — | **BOOT/user button** (active-LOW, external pull-up). |
 | G10 | GPIO10 | — | **WS2812 power-enable** (drive HIGH to power the RGB LED). |
@@ -39,18 +39,22 @@ USB-Serial-JTAG** (GPIO26/27), no UART bridge.
 
 ### The 2-pin constraint (important)
 
-The Grove port exposes only G1 and G2 as user signals, and the two pump modes
-consume both. Therefore the **soil-moisture sensor uses the Grove pin that the
-active mode does NOT drive**:
+The Grove port exposes only G1 and G2 as user signals. There are **three pump
+modes** (0xFC00 attr `0x0009 pump_mode`), and only the two single-driver modes
+leave a Grove pin free for the **soil-moisture sensor**, which reads whichever pin
+the active mode does NOT drive:
 
-- **Relay mode:** pump on G2 → moisture ADC reads **G1 (ADC1_CH0)**.
-- **Transistor mode:** pump on G1 → moisture ADC reads **G2 (ADC1_CH1)**.
+- **Relay mode (`PUMP_MODE_RELAY = 0`, G2 only):** pump on G2 → moisture ADC reads **G1 (ADC1_CH0)**.
+- **Transistor mode (`PUMP_MODE_TRANSISTOR = 1`, G1 only):** pump on G1 → moisture ADC reads **G2 (ADC1_CH1)**.
+- **Both mode (`PUMP_MODE_BOTH = 2`, DEFAULT):** G1 **and** G2 are driven together, so **no Grove pin is free** — the moisture sensor is auto-disabled (`moisture_enabled = false`).
 
-If both actuators are physically wired (both pins are pump outputs), the moisture
-sensor must be disabled (`moisture_enabled = false`). Do not hot-swap `mode` at
-runtime while a moisture sensor is attached to the pin the new mode will drive —
+`PUMP_MODE_BOTH` is the **default**: it drives the relay and the transistor path in
+lock-step, so a pump wired to *either* path runs out of the box without first
+picking a mode — at the cost of on-board moisture sensing. Switch to relay-only or
+transistor-only to free a Grove pin for the sensor. Do not hot-swap `pump_mode` at
+runtime while a moisture sensor is attached to a pin the new mode will drive —
 `moisture_on_mode_change()` re-points the ADC and logs a warning / disables the
-sensor if it would collide with the pump pin.
+sensor if it would collide with a pump pin.
 
 ## 2. Control invariants (safety first)
 
@@ -60,8 +64,9 @@ sensor if it would collide with the pump pin.
    on in response to an explicit, currently-valid command.
 2. **Single choke-point.** `pump_set(bool)` is the ONLY place that writes G1/G2 to
    drive the load. Mode logic: relay → write G2 (active-low), park G1 LOW;
-   transistor → write G1 (active-high), park G2 HIGH. On mode change: force both
-   OFF, then arm the selected driver.
+   transistor → write G1 (active-high), park G2 HIGH; both (default) → drive G2
+   (active-low) **and** G1 (active-high) together. On mode change: force both OFF,
+   then arm the selected driver(s).
 3. **Max-runtime watchdog.** Every ON transition arms a one-shot `esp_timer` for
    `max_runtime_s` (default 300, hard ceiling 3600). On expiry → forced `pump_set(false)`
    regardless of connectivity, and set `PUMP_FLAG_MAXRUN_TRIPPED`. OFF cancels it.
@@ -77,20 +82,23 @@ sensor if it would collide with the pump pin.
 ## 3. Zigbee model (classic `esp_zb_*` API, esp-zigbee-lib 1.6.7)
 
 Role: **Router (ZCZR)** by default (mains-powered). Native 802.15.4 radio.
-One `esp_zb_ep_list_t`, four endpoints, one `esp_zb_device_register()`.
+One `esp_zb_ep_list_t`, three endpoints, one `esp_zb_device_register()`.
 
 | EP | Name | HA device id | Clusters (server unless noted) | Meaning |
 |----|------|--------------|--------------------------------|---------|
 | **10** | Pump | On/Off Output (0x0009) | Basic, Identify, On/Off, **0xFC00 config (plain custom)**, OTA Upgrade (client) | Main pump on/off. `onTime` supports timed-on. |
 | **11** | Auto-water | On/Off Output | Basic-min, On/Off | ON = enable moisture/interval auto-watering. |
-| **12** | Mode | On/Off Output | Basic-min, On/Off | OFF = relay (G2), ON = transistor (G1). |
 | **13** | Soil | (sensor) | Basic-min, Relative Humidity Measurement (0x0405) | Soil moisture 0–100 % (reported as humidity %). |
+
+> **Pump mode is no longer an endpoint.** The former EP12 (Mode on/off) is removed;
+> the 3-way driver select is the `0x0009 pump_mode` config attribute below
+> (0 = relay, 1 = transistor, 2 = both, **default 2**).
 
 **Custom config cluster `0xFC00`** — a **plain (non-manufacturer-specific) custom
 cluster**; its attributes carry **no** manufacturer code, and the Z2M converter must
 omit `manufacturerCode` too. (The `0x131B` id is used only for the OTA image, not here.)
 Attributes on EP10 (all read/write unless noted). A Zigbee2MQTT external converter
-(`docs/zigbee2mqtt/`) exposes these as HA numbers:
+(`docs/zigbee2mqtt/`) exposes these as HA numbers, plus a `pump_mode` enum:
 
 | Attr | Type | Meaning |
 |------|------|---------|
@@ -103,10 +111,14 @@ Attributes on EP10 (all read/write unless noted). A Zigbee2MQTT external convert
 | 0x0006 | u16 | `moist_raw_air` (dry calibration) |
 | 0x0007 | u16 | `moist_raw_water` (wet calibration) |
 | 0x0008 | u8  | **read-only** status flags bitmask (see `pump_control.h`) |
+| 0x0009 | u8  | `pump_mode` — 0 = relay (G2), 1 = transistor (G1), 2 = both (**default**). Writing calls `pump_set_mode`. |
+| 0x000A | u32 | `ir_nec` — write `(address << 16) | command` to transmit one NEC frame on the GPIO3 IR LED. Command-style (not persisted). |
 
-On/Off writes (EP10/11/12) land in the single `esp_zb_core_action_handler`,
-dispatched by `message->info.dst_endpoint`. EP10→`pump_set`, EP11→`scheduler_set_enabled`,
-EP12→`pump_set_mode`. Custom-cluster writes update settings + persist to NVS.
+On/Off writes (EP10/11) land in the single `esp_zb_core_action_handler`,
+dispatched by `message->info.dst_endpoint`. EP10→`pump_set`, EP11→`scheduler_set_enabled`.
+Custom-cluster writes update settings + persist to NVS — except `pump_mode` (0x0009),
+which calls `pump_set_mode`, and `ir_nec` (0x000A), which triggers a one-shot NEC
+transmit on the GPIO3 IR LED (command-style, not persisted).
 Attribute reporting pushes pump state (EP10 On/Off) and moisture (EP13 humidity).
 
 Time-of-day scheduling is **out of scope for firmware** (no RTC). Firmware does

@@ -9,5 +9,6 @@ idf_component_register(
         "button.c"
         "nvs_store.c"
         "zigbee_device.c"
+        "ir_blaster.c"
     INCLUDE_DIRS "."
 )

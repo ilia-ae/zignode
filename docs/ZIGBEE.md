@@ -19,11 +19,14 @@ Role: **Router (ZCZR)**, mains-powered, native 802.15.4. Basic-cluster identity
 |----|------|--------------|-----------------|---------|
 | **10** | `pump` | On/Off Output (0x0009) | Basic 0x0000, Identify 0x0003, On/Off 0x0006, **0xFC00 config (custom)**, OTA Upgrade 0x0019 *(client role, optional)* | Main pump on/off. |
 | **11** | `auto` | On/Off Output (0x0009) | Identify 0x0003, On/Off 0x0006 | ON = enable interval/moisture auto-watering. |
-| **12** | `mode` | On/Off Output (0x0009) | Identify 0x0003, On/Off 0x0006 | OFF = relay (G2), ON = transistor (G1). |
 | **13** | `soil` | Generic sensor (0x0307) | Basic 0x0000, Identify 0x0003, Relative Humidity Measurement **0x0405** | Soil moisture 0–100 %, reported as humidity %. |
 
+> **EP12 (`mode` on/off) has been removed.** The pump driver select is now the
+> 3-way `0x0009 pump_mode` attribute in the 0xFC00 config cluster (§2): 0 = relay,
+> 1 = transistor, 2 = both (**default**). See "Pump mode" below.
+
 Notes:
-- Only EP10 and EP13 carry a **Basic** cluster; EP11/EP12 are bare On/Off endpoints
+- Only EP10 and EP13 carry a **Basic** cluster; EP11 is a bare On/Off endpoint
   (the coordinator identifies the device from EP10's Basic cluster).
 - EP10 is built from the ESP on/off-light cluster template, so it also carries
   **Groups (0x0004)** and **Scenes (0x0005)** server clusters; they are unused by
@@ -58,18 +61,48 @@ All attributes live on **EP10**. Read/write unless noted.
 | 0x0006 | uint16 (0x21) | R/W | `moist_raw_air` | Dry (air) ADC calibration point |
 | 0x0007 | uint16 (0x21) | R/W | `moist_raw_water` | Wet (water) ADC calibration point |
 | 0x0008 | uint8 (0x20)  | **R/O** | `status_flags` | Pump status flags bitmask (diagnostic; see `pump_control.h` `PUMP_FLAG_*`) |
+| 0x0009 | uint8 (0x20)  | R/W | `pump_mode` | Pump driver select: 0 = relay (G2), 1 = transistor (G1), 2 = both (**default**) |
+| 0x000A | uint32 (0x23) | R/W | `ir_nec` | Write `(address << 16) | command` to transmit one NEC IR frame (GPIO3 IR LED) |
 
-Writing a config attribute updates the live setting **and** persists it to NVS. `0x0008`
-is a read-only diagnostic mirror of the pump's `PUMP_FLAG_*` bitmask
-(maxrun-tripped / cooldown / dry-run-block / …).
+Writing a config attribute updates the live setting **and** persists it to NVS, with two
+exceptions: `0x0009 pump_mode` is applied via `pump_set_mode` (and persisted), while
+`0x000A ir_nec` is a **command-style** attribute — writing it transmits one NEC frame on
+the IR LED and is **not** persisted. `0x0008` is a read-only diagnostic mirror of the
+pump's `PUMP_FLAG_*` bitmask (maxrun-tripped / cooldown / dry-run-block / …).
+
+### Pump mode (attr `0x0009`)
+
+Replaces the old EP12 on/off endpoint with a 3-way select:
+
+- **0 = relay** — drive **G2** only (active-LOW). Moisture sensor reads the free **G1**.
+- **1 = transistor** — drive **G1** only (active-HIGH). Moisture sensor reads the free **G2**.
+- **2 = both** (**default**) — drive **G1 and G2 together**. No Grove pin is free, so the
+  moisture sensor is auto-disabled. This lets a pump wired to either path run without
+  first choosing a mode. Pick relay-only or transistor-only to free a pin for the sensor.
+
+The Z2M converter exposes this as a `pump_mode` **enum** (`relay` / `transistor` / `both`)
+on the `pump` endpoint.
+
+### IR transmitter (attr `0x000A`)
+
+The board's on-board **IR LED on GPIO3** can transmit **NEC** remote codes. Write a
+uint32 to `0x000A ir_nec` encoded as `(address << 16) | command` (both bytes of the
+address/command as sent) and the firmware emits a single NEC frame. It is fire-and-forget:
+the attribute is not stored and reads back the last-written value only for convenience.
+The Z2M converter exposes it as an `ir_nec` **number** on the `pump` endpoint, so it is
+drivable straight from Home Assistant (e.g. an automation writing the code for a given
+appliance).
 
 ## 3. Entities exposed (via the Z2M converter)
 
-- `state_pump`, `state_auto`, `state_mode` — three switches (multiEndpoint On/Off).
+- `state_pump`, `state_auto` — two switches (multiEndpoint On/Off).
 - `humidity` — soil moisture %, from EP13.
 - Config numbers: `max_runtime_s`, `min_off_time_s`, `dry_threshold_pct`,
   `wet_threshold_pct`, `auto_interval_s`, `auto_duration_s` (category *config*);
   `moist_raw_air`, `moist_raw_water` (category *diagnostic*).
+- `pump_mode` — config **enum** (`relay` / `transistor` / `both`), attr `0x0009`.
+- `ir_nec` — config **number**, write `(address<<16)|command` to transmit a NEC frame
+  (attr `0x000A`).
 - `status_flags` — read-only diagnostic number.
 - `identify`.
 
@@ -83,7 +116,7 @@ is a read-only diagnostic mirror of the pump's `PUMP_FLAG_*` bitmask
    steering — the WS2812 blinks blue (joining). On success it goes dim green
    (joined-idle). If it does not join within ~1 min, power-cycle while permit-join
    is still open.
-3. **Interview.** Let the coordinator finish the interview so all four endpoints and
+3. **Interview.** Let the coordinator finish the interview so all three endpoints and
    the custom cluster are discovered. For Z2M, the external converter (§5) must be
    installed **before** the interview for the config entities to appear.
 
@@ -125,15 +158,17 @@ anywhere, matching the plain `0xFC00` firmware cluster.
 
 ZHA works too, with caveats:
 
-- The **three On/Off switches** (EP10/11/12) and the **soil humidity sensor** (EP13,
+- The **two On/Off switches** (EP10/11) and the **soil humidity sensor** (EP13,
   Relative Humidity 0x0405) are standard ZCL and appear automatically as `switch.*` and
   `sensor.*` entities. Because they are multi-endpoint, ZHA suffixes them per endpoint.
-- The **custom `0xFC00` config cluster is not exposed as entities by default.** ZHA needs a
-  **zigpy quirk** (custom `zhaquirks` device handler) that maps the `0xFC00` attributes
-  (§2) onto `Number`/`Sensor` entities. Until such a quirk exists you can still read/write
+- The **custom `0xFC00` config cluster is not exposed as entities by default** (this
+  includes `pump_mode` 0x0009 and `ir_nec` 0x000A). ZHA needs a **zigpy quirk** (custom
+  `zhaquirks` device handler) that maps the `0xFC00` attributes (§2) onto
+  `Number`/`Select`/`Sensor` entities. Until such a quirk exists you can still read/write
   the raw attributes from the ZHA developer UI: device page → *Manage clusters* →
   *Manufacturer specific / 0xFC00* → *Attributes* (read/write by attribute id, using the
-  types in §2). No manufacturer code is needed since the cluster is plain.
+  types in §2) — including writing `pump_mode` or firing an `ir_nec` NEC code by hand.
+  No manufacturer code is needed since the cluster is plain.
 - Zigbee2MQTT is the recommended path for this device because the external converter
   ships the full entity set out of the box; ZHA is functional but the config cluster is
   raw-attribute-only without a quirk.

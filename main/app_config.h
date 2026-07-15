@@ -9,7 +9,7 @@
 #pragma once
 
 /* ---- Actuator ---- */
-#define DEFAULT_PUMP_MODE            PUMP_MODE_RELAY
+#define DEFAULT_PUMP_MODE            PUMP_MODE_BOTH   /* drive both G1+G2; single modes free a pin for moisture */
 
 /* ---- Safety ---- */
 #define DEFAULT_MAX_RUNTIME_S        300u    /* hard auto-off after this many seconds ON      */

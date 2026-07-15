@@ -49,13 +49,18 @@ public domain (**Unlicense / CC0-1.0**). Used as reference/fallback for
 
 - URL: https://github.com/espressif/esp-idf/tree/master/examples/peripherals/rmt/led_strip
 
-### RMT IR NEC transceiver — CC0-1.0 (public domain) — optional
+### RMT IR NEC transceiver — Apache-2.0 — optional
 
-If the optional IR-TX feature (GPIO3) is built, it ports from the ESP-IDF RMT IR NEC
-transceiver example (public domain, CC0-1.0). Pin fact only at present; no code
-vendored today.
+The optional IR-TX feature (`main/ir_blaster.c`, GPIO3, gated by `CONFIG_PUMP_ENABLE_IR`)
+vendors the NEC RMT encoder (`rmt_new_ir_nec_encoder` + its `encode`/`reset`/`del`
+callbacks and the `ir_nec_scan_code_t` / `ir_nec_encoder_config_t` types) near-verbatim
+from the ESP-IDF RMT IR NEC transceiver example. That block carries its original
+**Apache-2.0** SPDX header (SPDX-FileCopyrightText: 2021-2022 Espressif Systems) inline
+in `ir_blaster.c`. The channel/carrier bring-up, the mutex-guarded blocking send
+wrappers, `ir_send_raw` and the disabled-build stubs are our own (MIT).
 
 - URL: https://github.com/espressif/esp-idf/tree/master/examples/peripherals/rmt/ir_nec_transceiver
+- License: https://www.apache.org/licenses/LICENSE-2.0
 
 ## 3. Espressif — `espressif/led_strip` managed component (Apache-2.0)
 

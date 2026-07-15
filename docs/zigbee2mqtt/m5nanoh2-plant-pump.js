@@ -13,7 +13,8 @@
 //
 // Matches the firmware in main/zigbee_device.c EXACTLY:
 //   - Basic identity: manufacturerName "ilia-ae", modelId "M5NanoH2.PlantPump".
-//   - Endpoints: pump=10, auto=11, mode=12, soil=13 (multiEndpoint).
+//   - Endpoints: pump=10, auto=11, soil=13 (multiEndpoint). Pump mode is the
+//     0xFC00 attr 0x0009 (relay/transistor/both), not an endpoint.
 //   - Custom config cluster 0xFC00 is a PLAIN custom cluster: the firmware declares its
 //     attributes with esp_zb_custom_cluster_add_custom_attr() (no manufacturer framing).
 //     Therefore there is NO manufacturerCode anywhere here — reads/writes are plain ZCL.
@@ -43,15 +44,16 @@ const definition = {
     zigbeeModel: ['M5NanoH2.PlantPump'], // Basic attr 0x0005 (model id) — see zigbee_device.c
     model: 'M5NanoH2-PlantPump',
     vendor: 'ilia-ae',                   // Basic attr 0x0004 (manufacturer name)
-    description: 'ESP32-H2 Zigbee plant pump (pump / auto-water / mode + soil moisture)',
+    description: 'ESP32-H2 Zigbee plant pump (pump / auto-water + soil moisture, IR NEC)',
 
     extend: [
         // ---- endpoint map: friendly name -> physical EP number
-        m.deviceEndpoints({endpoints: {pump: 10, auto: 11, mode: 12, soil: 13}}),
+        m.deviceEndpoints({endpoints: {pump: 10, auto: 11, soil: 13}}),
 
-        // ---- three On/Off Output endpoints -> state_pump / state_auto / state_mode
+        // ---- two On/Off Output endpoints -> state_pump / state_auto
+        //      (pump mode is now the 0xFC00 attr 0x0009, not an endpoint)
         m.onOff({
-            endpointNames: ['pump', 'auto', 'mode'],
+            endpointNames: ['pump', 'auto'],
             powerOnBehavior: false, // firmware is boot-safe OFF; no genOnOff 0x4003 attr
             configureReporting: true,
         }),
@@ -69,6 +71,8 @@ const definition = {
                 moistRawAir:   {ID: 0x0006, type: D.UINT16},
                 moistRawWater: {ID: 0x0007, type: D.UINT16},
                 statusFlags:   {ID: 0x0008, type: D.UINT8},
+                pumpMode:      {ID: 0x0009, type: D.UINT8},  // 0=relay,1=transistor,2=both
+                irNec:         {ID: 0x000A, type: D.UINT32}, // write (address<<16)|command
             },
             commands: {},
             commandsResponse: {},
@@ -103,13 +107,33 @@ const definition = {
             entityCategory: 'diagnostic',
         }),
 
+        // ---- pump mode select (EP10, attr 0x0009, read/write enum)
+        //      0=relay (G2 only), 1=transistor (G1 only), 2=both (G1+G2 together, default).
+        //      In BOTH there is no free Grove pin, so the moisture sensor is auto-disabled.
+        m.enumLookup({
+            name: 'pump_mode',
+            cluster: 'plantPumpConfig',
+            attribute: {ID: 0x0009, type: D.UINT8},
+            lookup: {relay: 0, transistor: 1, both: 2},
+            description: 'Pump driver: relay (G2), transistor (G1), or both (default; moisture off)',
+            access: 'ALL', // read + write
+            endpointNames: ['pump'],
+            entityCategory: 'config',
+        }),
+
+        // ---- IR NEC transmit (EP10, attr 0x000A, write to send one NEC frame)
+        //      Write (address << 16) | command; the firmware pulses the GPIO3 IR LED.
+        cfgNum('ir_nec', 0x000A, D.UINT32,
+            'Transmit an IR NEC frame: write (address << 16) | command',
+            {valueMin: 0, valueMax: 4294967295}),
+
         // ---- soil moisture on EP13, reported by firmware as Relative Humidity % (x100)
         m.humidity({endpointNames: ['soil']}),
 
         m.identify(),
     ],
 
-    meta: {multiEndpoint: true}, // REQUIRED: pump/auto/mode share genOnOff
+    meta: {multiEndpoint: true}, // REQUIRED: pump/auto share genOnOff on different EPs
 };
 
 module.exports = definition;

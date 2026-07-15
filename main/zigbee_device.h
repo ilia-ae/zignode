@@ -15,8 +15,8 @@
 /* ---- Endpoints ---- */
 #define EP_PUMP        10   /* On/Off Output: main pump                         */
 #define EP_AUTOWATER   11   /* On/Off Output: enable interval/moisture auto-water */
-#define EP_MODE        12   /* On/Off Output: OFF=relay(G2), ON=transistor(G1)  */
 #define EP_SOIL        13   /* Relative Humidity Measurement: soil moisture %   */
+/* (EP 12 was a binary Mode endpoint; pump mode is now the 3-way 0x0009 config attr) */
 
 /* ---- Custom config cluster (on EP_PUMP) — a PLAIN custom cluster, NOT manufacturer-
  * specific: attributes carry no manufacturer code, so the Z2M converter must omit it too.
@@ -33,6 +33,8 @@
 #define ATTR_MOIST_RAW_AIR    0x0006  /* u16 */
 #define ATTR_MOIST_RAW_WATER  0x0007  /* u16 */
 #define ATTR_STATUS_FLAGS     0x0008  /* u8, read-only */
+#define ATTR_PUMP_MODE        0x0009  /* u8: 0=relay, 1=transistor, 2=both (default) */
+#define ATTR_IR_NEC           0x000A  /* u32: write (address<<16)|command -> transmit a NEC IR frame */
 
 /* Start the Zigbee task (creates endpoints, registers handlers, starts the stack). */
 esp_err_t zigbee_device_start(void);
@@ -41,7 +43,6 @@ esp_err_t zigbee_device_start(void);
  * (button press, auto-water, max-runtime cutoff, moisture reading). */
 void zigbee_report_pump(bool on, uint8_t flags);
 void zigbee_report_auto(bool enabled);
-void zigbee_report_mode(bool transistor);
 void zigbee_report_moisture(int percent);
 
 /* Leave the Zigbee network, erase zb_storage, and reboot (button long-press / reset). */

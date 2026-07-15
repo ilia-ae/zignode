@@ -26,7 +26,7 @@ bridge). Pin map verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`.
 | **G1** (Grove white)  | GPIO1  | **Transistor/MOSFET gate — active-HIGH** (HIGH = pump ON). Moisture ADC (ADC1_CH0) when in relay mode. |
 | **G2** (Grove yellow) | GPIO2  | **Relay `IN` — active-LOW** (LOW = pump ON). Moisture ADC (ADC1_CH1) when in transistor mode. |
 | 5V / GND (Grove)      | —      | Sensor / relay-module power + ground. |
-| G3  | GPIO3  | On-board **IR LED** (NEC, optional feature). |
+| G3  | GPIO3  | On-board **IR LED** (`PIN_IR`) — NEC transmit, drivable from HA via `ir_nec`. |
 | G4  | GPIO4  | On-board **blue LED** (active-HIGH) — per-command activity blink. |
 | G9  | GPIO9  | **BOOT / user button** (active-LOW, external pull-up). |
 | G10 | GPIO10 | **WS2812 power-enable** — drive HIGH to power the RGB pixel. |
@@ -38,12 +38,15 @@ bridge). Pin map verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`.
 
 ## Features
 
-- **Two pump-drive modes, selectable over Zigbee** — DC via a logic-level N-MOSFET on G1
-  (active-HIGH), or AC/mains via an opto-isolated relay on G2 (active-LOW). Exactly one
-  actuator is ever driven; the other pin is parked at its safe level.
-- **Native Zigbee** to **Home Assistant** and **Zigbee2MQTT** — Router (ZCZR) role, four
-  endpoints: Pump (EP10), Auto-water (EP11), Mode (EP12), Soil moisture (EP13), plus a
-  manufacturer config cluster `0xFC00` exposed as HA numbers.
+- **Three pump-drive modes, selectable over Zigbee** — *transistor* (DC via a logic-level
+  N-MOSFET on G1, active-HIGH), *relay* (AC/mains via an opto-isolated relay on G2,
+  active-LOW), or *both* (drive G1 **and** G2 together). **Both is the default**, so a pump
+  wired to either path just works out of the box; either single-driver mode instead frees
+  the other Grove pin for the moisture sensor.
+- **Native Zigbee** to **Home Assistant** and **Zigbee2MQTT** — Router (ZCZR) role, three
+  endpoints: Pump (EP10), Auto-water (EP11), Soil moisture (EP13), plus a config cluster
+  `0xFC00` exposed as HA numbers and a `pump_mode` enum. (Pump mode is the `0x0009` config
+  attribute now, not a separate endpoint.)
 - **Interval auto-watering with moisture gating** — runs on a configurable interval, starts
   below `dry_threshold_pct`, stops above `wet_threshold_pct` (hysteresis). Time-of-day
   schedules are delegated to Home Assistant (the board has no RTC).
@@ -54,17 +57,22 @@ bridge). Pin map verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`.
   min-off cooldown to protect the motor and relay contacts.
 - **Local control** — button (short = toggle pump, double = toggle auto-water, long ≥3 s =
   factory reset / network leave) and a WS2812 status LED with per-state colors.
+- **IR NEC transmitter** — the on-board IR LED (GPIO3) sends NEC remote codes on demand.
+  Write `(address << 16) | command` to the `0x000A` config attribute (surfaced as an
+  `ir_nec` number in Home Assistant) to blast a frame — e.g. drive an appliance straight
+  from an HA automation.
 - **Zigbee OTA** — dual-slot (`ota_0`/`ota_1`) over-the-air firmware updates.
 
 ### The 2-pin moisture constraint
 
-The Grove port only exposes **G1 and G2** as user signals, and the two pump modes consume
-both. So the moisture sensor uses whichever Grove pin the **active** mode does *not* drive:
-in relay mode the pump is on G2 and moisture is read on **G1 (ADC1_CH0)**; in transistor
-mode the pump is on G1 and moisture is read on **G2 (ADC1_CH1)**. If both actuators are
-physically wired, disable the moisture sensor — it has nowhere to attach. Do not hot-swap
-`mode` at runtime with a sensor connected to the pin the new mode will drive; the firmware
-re-points the ADC and disables the sensor rather than collide with the pump pin.
+The Grove port only exposes **G1 and G2** as user signals. In the two single-driver modes
+the moisture sensor uses whichever Grove pin the active mode does *not* drive: relay mode
+pumps on G2 and reads moisture on **G1 (ADC1_CH0)**; transistor mode pumps on G1 and reads
+moisture on **G2 (ADC1_CH1)**. The default **both** mode drives *both* pins, so no pin is
+free and the moisture sensor is auto-disabled — pick a single-driver mode if you want
+on-board moisture sensing. Do not hot-swap `pump_mode` at runtime with a sensor connected to
+a pin the new mode will drive; the firmware re-points the ADC and disables the sensor rather
+than collide with the pump pin.
 
 ## Quick start
 
@@ -85,9 +93,10 @@ Full build/flash/OTA details: **[docs/BUILD.md](docs/BUILD.md)**.
 ## Pairing / Home Assistant
 
 Put a Zigbee coordinator into join mode, then trigger commissioning on the device (fresh
-flash auto-joins; otherwise long-press the button to factory-reset and re-join). The four
+flash auto-joins; otherwise long-press the button to factory-reset and re-join). The three
 endpoints surface as switches and a humidity sensor; the `0xFC00` config attributes
-(`max_runtime_s`, thresholds, calibration, etc.) surface as numbers.
+(`max_runtime_s`, thresholds, calibration, `pump_mode`, `ir_nec`, …) surface as numbers plus
+a `pump_mode` enum.
 
 - **Zigbee2MQTT:** drop in the external converter at **`docs/zigbee2mqtt/m5nanoh2-plant-pump.js`**.
 - **Home Assistant:** entity map and the auto-water blueprint live under **`docs/home-assistant/`**.

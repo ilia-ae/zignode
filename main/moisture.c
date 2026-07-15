@@ -96,6 +96,15 @@ static void configure_channel_for_mode(pump_mode_t mode)
 {
     s_channel_ready = false;   /* block reads while we re-point the pad */
 
+    if (mode == PUMP_MODE_BOTH) {
+        /* BOTH drivers active -> both Grove pins are pump outputs, no free ADC pin. */
+        ESP_LOGW(TAG, "pump mode BOTH drives both Grove pins — moisture sensor disabled");
+        s_enabled = false;
+        s_ok = false;
+        cali_delete();
+        return;
+    }
+
     gpio_num_t moist_gpio = moist_gpio_for_mode(mode);
     gpio_num_t pump_gpio  = pump_gpio_for_mode(mode);
 
