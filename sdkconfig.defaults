@@ -29,5 +29,11 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
-# ---- Bootloader: app rollback so a bad OTA image reverts ----
-CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# ---- Chip revision: allow ESP32-H2 v1.x silicon (this dev-kit is ECO5 = v1.2).
+#      Without this the image is stamped max-rev v0.99 and the bootloader refuses to
+#      boot it on v1.2 hardware ("No bootable app partitions" -> reboot loop). ----
+CONFIG_ESP32H2_REV100_DEVELOPMENT=y
+
+# ---- Bootloader: app rollback OFF for first bring-up (re-enable once OTA is exercised;
+#      with only ota_0 flashed, a pre-mark_valid crash would roll back to an empty slot). ----
+# CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE is not set

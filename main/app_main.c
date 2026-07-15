@@ -24,6 +24,15 @@
 
 static const char *TAG = "app";
 
+/* Non-critical subsystem init: log and CONTINUE on failure instead of aborting the whole
+ * boot. A single dud peripheral (e.g. the status LED) must never brick the device into a
+ * reboot loop — the pump safety core (pump_control_init) is the only hard requirement. */
+#define TRY(call, what) do {                                                       \
+        esp_err_t _e = (call);                                                     \
+        if (_e != ESP_OK)                                                          \
+            ESP_LOGE(TAG, "%s init failed: %s (continuing)", what, esp_err_to_name(_e)); \
+    } while (0)
+
 /* ---- callbacks wired between modules ---- */
 
 /* Pump state changed (manual, zigbee, scheduler or a max-runtime cutoff). Reflect it
@@ -68,7 +77,7 @@ void app_main(void)
     pump_set_min_off_time_s(g_settings.min_off_time_s);
 
     /* 4. Status LED (shows boot / joining while the rest comes up). */
-    ESP_ERROR_CHECK(status_led_init());
+    TRY(status_led_init(), "status_led");
     status_led_set(LED_STATE_BOOT);
 
     /* 5. Soil-moisture sensor on the Grove pin the active mode doesn't drive. */
@@ -76,7 +85,7 @@ void app_main(void)
     if (g_settings.moisture_enabled) {
         moisture_set_calibration(g_settings.moist_raw_air, g_settings.moist_raw_water);
         moisture_set_enabled(true);
-        ESP_ERROR_CHECK(moisture_init());
+        TRY(moisture_init(), "moisture");
         moisture_on_mode_change(g_settings.mode);
     } else {
         moisture_set_enabled(false);
@@ -86,7 +95,7 @@ void app_main(void)
     /* 6. Interval auto-watering loop (also does periodic moisture read + reporting +
      *    dry-run gating; the pump can only ever run through pump_run_for()). */
 #if CONFIG_PUMP_ENABLE_SCHEDULER
-    ESP_ERROR_CHECK(scheduler_init());
+    TRY(scheduler_init(), "scheduler");
     scheduler_set_interval_s(g_settings.auto_interval_s);
     scheduler_set_duration_s(g_settings.auto_duration_s);
     scheduler_set_thresholds(g_settings.dry_threshold_pct, g_settings.wet_threshold_pct);
@@ -95,14 +104,14 @@ void app_main(void)
 #endif
 
     /* 7. Physical button. */
-    ESP_ERROR_CHECK(button_init());
+    TRY(button_init(), "button");
 
     /* 8. Wire the pump state callback (LED + Zigbee reporting). */
     pump_register_state_cb(on_pump_state);
 
     /* 9. Bring up the radio LAST. */
     status_led_set(LED_STATE_JOINING);
-    ESP_ERROR_CHECK(zigbee_device_start());
+    TRY(zigbee_device_start(), "zigbee");
 
     /* Reaching here means init succeeded — confirm the image so the bootloader's
      * rollback watchdog (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) keeps it. A crash
