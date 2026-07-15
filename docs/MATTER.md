@@ -80,7 +80,7 @@ domain code essentially untouched and only replaces the networking module:
 | `moisture.[ch]` | **Reuse as-is.** ADC oneshot, free-pin selection, calibration — no radio dependency. |
 | `scheduler.[ch]` | **Reuse as-is.** Interval auto-watering gated by moisture + pump safety. |
 | `status_led.[ch]` | **Reuse as-is** (LED state enum is generic; map Matter commissioning states onto `LED_STATE_JOINING` etc.). |
-| `button.[ch]` | **Reuse as-is** (short=toggle / double=auto / long=factory-reset). Wire long-press to Matter factory reset instead of `zigbee_factory_reset()`. |
+| `button.[ch]` | **Reuse as-is** (short=5 s pulse / double=auto / long=factory-reset). Wire long-press to Matter factory reset instead of `zigbee_factory_reset()`. |
 | `nvs_store.[ch]` | **Reuse the `pump_settings_t` blob as-is.** (Matter keeps its own fabric/ACL data in separate NVS namespaces; no collision.) |
 | `board_pins.h`, `app_config.h` | **Reuse as-is.** |
 | **`zigbee_device.[ch]`** | **Replace with `matter_device.cpp` / `.h`.** This is the only real new file: create the Matter node + Pump endpoint, register the attribute-update callback, and route On/Off → `pump_set()`. |

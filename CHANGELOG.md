@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **IR NEC transmitter** on the on-board IR LED (GPIO3): new `ir_blaster` module (RMT +
+  NEC encoder, vendored from the Apache-2.0 esp-idf `ir_nec_transceiver` example). Send a
+  frame by writing config-cluster attr `0x000A ir_nec` (u32 = `(address << 16) | command`);
+  `ir_send_raw()` is also available. Enabled by `CONFIG_PUMP_ENABLE_IR` (default y).
+
+### Changed
+- **Pump drive is now 3-way — default BOTH.** `PUMP_MODE_BOTH` drives G1+G2 together so
+  whichever driver is physically wired actuates the pump (no mode selection needed).
+  `RELAY`/`TRANSISTOR` isolate to a single pin, freeing the other Grove pin for the
+  moisture sensor (which auto-disables in BOTH). Mode is now the `0x0009 pump_mode` config
+  attribute (0/1/2); the binary **EP12 Mode endpoint is removed** — Zigbee layout is now
+  EP10 pump, EP11 auto-water, EP13 soil.
+
 ### Fixed — on-hardware bring-up (2026-07-15, ESP32-H2 v1.2 / ECO5)
 - **Boot loop on real silicon:** the app image was stamped max chip rev v0.99 (ESP-IDF
   5.4 default), but the dev-kit is ECO5 = **v1.2**, so the bootloader rejected the app

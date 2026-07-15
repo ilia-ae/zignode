@@ -71,6 +71,13 @@ components declared in `main/idf_component.yml` (`esp-zigbee-lib`/`esp-zboss-lib
 
 ## 3. Flash & monitor over native USB-Serial-JTAG
 
+> **Chip revision (ESP32-H2 v1.x / ECO5):** `sdkconfig.defaults` sets
+> `CONFIG_ESP32H2_REV100_DEVELOPMENT=y` so the image accepts **v1.x** silicon (this
+> dev-kit reports **v1.2**). Without it, `idf.py flash` fails with *"requires chip revision
+> in range [v0.0 - v0.99]"*, and if force-flashed the bootloader refuses the app at
+> runtime (*"No bootable app partitions"* → reboot loop, board stays dark). It is already
+> enabled in this repo — do not remove it for v1.x boards.
+
 Plug the NanoH2 into USB. On **macOS** it enumerates as `/dev/cu.usbmodem*`
 (on Linux `/dev/ttyACM*`). Then:
 

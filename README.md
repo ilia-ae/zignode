@@ -55,7 +55,7 @@ bridge). Pin map verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`.
 - **Max-runtime safety watchdog** — every ON arms a one-shot timer (default 300 s, hard
   ceiling 3600 s); on expiry the pump is force-stopped regardless of connectivity. Plus a
   min-off cooldown to protect the motor and relay contacts.
-- **Local control** — button (short = toggle pump, double = toggle auto-water, long ≥3 s =
+- **Local control** — button (short = water 5 s pulse, double = toggle auto-water, long ≥3 s =
   factory reset / network leave) and a WS2812 status LED with per-state colors.
 - **IR NEC transmitter** — the on-board IR LED (GPIO3) sends NEC remote codes on demand.
   Write `(address << 16) | command` to the `0x000A` config attribute (surfaced as an
