@@ -61,6 +61,12 @@ bridge). Pin map verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`.
   Write `(address << 16) | command` to the `0x000A` config attribute (surfaced as an
   `ir_nec` number in Home Assistant) to blast a frame — e.g. drive an appliance straight
   from an HA automation.
+- **Persistent event log** — a bounded, wear-safe event ring (boot/reset cause, pump
+  on/off, auto-water cycles, mode changes, IR sends, factory reset, faults) in a dedicated
+  `evtlog` flash partition. Wraparound means it never fills up and a dedicated partition +
+  debounced writes mean it never wears the flash out. The full log is **dumped to the serial
+  console at every boot** and is readable over Zigbee (config cluster `0xFC00`, cursor attrs
+  `0x000B`–`0x000E`).
 - **Zigbee OTA** — dual-slot (`ota_0`/`ota_1`) over-the-air firmware updates.
 
 ### The 2-pin moisture constraint
@@ -84,8 +90,8 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
-The managed Zigbee/LED components (`esp-zigbee-lib` ~1.6.7, `esp-zboss-lib` ~1.6.7,
-`led_strip` ^3.0.0) are pulled automatically at build time. If the board doesn't enumerate
+The managed Zigbee/LED components (`esp-zigbee-lib` ~1.6.0, `esp-zboss-lib` ~1.6.0,
+`led_strip` ^2.5.0) are pulled automatically at build time. If the board doesn't enumerate
 for flashing, hold the button (GPIO9) while plugging in USB to enter download mode.
 
 Full build/flash/OTA details: **[docs/BUILD.md](docs/BUILD.md)**.
@@ -127,7 +133,7 @@ See **[docs/DESIGN.md](docs/DESIGN.md)** §1–2 for the full wiring and control
 ```
 m5nanoh2-plant-pump/
 ├── CMakeLists.txt              project cmake (project m5nanoh2_plant_pump)
-├── partitions.csv             dual-OTA (ota_0/ota_1) + zb_storage/zb_fct layout
+├── partitions.csv             dual-OTA (ota_0/ota_1) + zb_storage/zb_fct + evtlog layout
 ├── sdkconfig.defaults         target esp32h2, Zigbee ZCZR defaults
 ├── main/
 │   ├── app_main.c             boot-safe init order, wire callbacks, start subsystems
@@ -139,6 +145,7 @@ m5nanoh2-plant-pump/
 │   ├── status_led.[ch]        WS2812 state colors + blue-LED activity blink
 │   ├── button.[ch]            GPIO9: toggle / auto-water / factory-reset
 │   ├── nvs_store.[ch]         persist pump_settings_t; factory reset
+│   ├── event_log.[ch]        wear-safe persistent event ring (evtlog partition); boot serial dump + Zigbee readout
 │   ├── zigbee_device.[ch]     stack init, EP10–13, action handler, reporting, OTA
 │   ├── idf_component.yml       pinned managed components (esp-zigbee-lib 1.6.x, led_strip)
 │   └── Kconfig.projbuild

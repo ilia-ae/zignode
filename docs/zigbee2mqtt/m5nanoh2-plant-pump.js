@@ -73,6 +73,10 @@ const definition = {
                 statusFlags:   {ID: 0x0008, type: D.UINT8},
                 pumpMode:      {ID: 0x0009, type: D.UINT8},  // 0=relay,1=transistor,2=both
                 irNec:         {ID: 0x000A, type: D.UINT32}, // write (address<<16)|command
+                evtlogCount:   {ID: 0x000B, type: D.UINT16}, // R/O: events stored in the ring
+                evtlogSelect:  {ID: 0x000C, type: D.UINT16}, // R/W cursor: write index i (0=oldest)
+                evtlogEntry:   {ID: 0x000D, type: D.UINT32}, // R/O: (type<<24)|(boot<<16)|arg
+                evtlogTime:    {ID: 0x000E, type: D.UINT32}, // R/O: uptime_s of selected event
             },
             commands: {},
             commandsResponse: {},
@@ -126,6 +130,49 @@ const definition = {
         cfgNum('ir_nec', 0x000A, D.UINT32,
             'Transmit an IR NEC frame: write (address << 16) | command',
             {valueMin: 0, valueMax: 4294967295}),
+
+        // ---- persistent event log (EP10, attrs 0x000B..0x000E) — a CURSOR readout.
+        //      Write evtlog_select = i (0 = oldest); the firmware refreshes evtlog_count /
+        //      evtlog_entry / evtlog_time so HA reads them back for that event. Unpack
+        //      evtlog_entry as (type << 24) | (boot << 16) | arg; evtlog_time is uptime_s.
+        m.numeric({
+            name: 'evtlog_select',
+            cluster: 'plantPumpConfig',
+            attribute: {ID: 0x000C, type: D.UINT16},
+            description: 'Event-log cursor: write index i (0 = oldest) to select an event',
+            access: 'ALL',              // read + write
+            endpointNames: ['pump'],
+            entityCategory: 'diagnostic',
+            valueMin: 0,
+            valueMax: 1024,
+        }),
+        m.numeric({
+            name: 'evtlog_count',
+            cluster: 'plantPumpConfig',
+            attribute: {ID: 0x000B, type: D.UINT16},
+            description: 'Number of events stored in the persistent event ring',
+            access: 'STATE_GET',        // read-only diagnostic
+            endpointNames: ['pump'],
+            entityCategory: 'diagnostic',
+        }),
+        m.numeric({
+            name: 'evtlog_entry',
+            cluster: 'plantPumpConfig',
+            attribute: {ID: 0x000D, type: D.UINT32},
+            description: 'Packed selected event = (type << 24) | (boot << 16) | arg',
+            access: 'STATE_GET',        // read-only diagnostic
+            endpointNames: ['pump'],
+            entityCategory: 'diagnostic',
+        }),
+        m.numeric({
+            name: 'evtlog_time',
+            cluster: 'plantPumpConfig',
+            attribute: {ID: 0x000E, type: D.UINT32},
+            description: 'Uptime (s) of the selected event',
+            access: 'STATE_GET',        // read-only diagnostic
+            endpointNames: ['pump'],
+            entityCategory: 'diagnostic',
+        }),
 
         // ---- soil moisture on EP13, reported by firmware as Relative Humidity % (x100)
         m.humidity({endpointNames: ['soil']}),

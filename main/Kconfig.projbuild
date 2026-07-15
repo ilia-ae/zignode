@@ -39,4 +39,24 @@ menu "Plant Pump (M5NanoH2)"
             over Zigbee. GPIO3 is also ADC1_CH2 — do not also route the moisture
             sensor there while IR is enabled.
 
+    config PUMP_ENABLE_EVENTLOG
+        bool "Enable the persistent event log (flash ring)"
+        default y
+        help
+            Records device events (boot/reset cause, pump on/off, faults, mode changes,
+            auto-water cycles, IR sends) in a fixed-size ring in a dedicated 'evtlog' nvs
+            partition. Wraparound (oldest overwritten) means it can never fill up;
+            debounced writes + a dedicated partition mean it can't wear the flash out.
+            Dumped to the console at boot and readable over Zigbee (cluster 0xFC00,
+            attrs 0x000B..0x000E). Requires the 'evtlog' partition in partitions.csv.
+
+    config PUMP_EVENTLOG_CAPACITY
+        int "Event-log ring capacity (events)"
+        depends on PUMP_ENABLE_EVENTLOG
+        default 256
+        range 32 1024
+        help
+            Number of events kept. Each record is 8 bytes; 256 -> a 2 KB blob, well
+            within the 32 KB 'evtlog' partition.
+
 endmenu

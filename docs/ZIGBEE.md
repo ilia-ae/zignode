@@ -63,12 +63,18 @@ All attributes live on **EP10**. Read/write unless noted.
 | 0x0008 | uint8 (0x20)  | **R/O** | `status_flags` | Pump status flags bitmask (diagnostic; see `pump_control.h` `PUMP_FLAG_*`) |
 | 0x0009 | uint8 (0x20)  | R/W | `pump_mode` | Pump driver select: 0 = relay (G2), 1 = transistor (G1), 2 = both (**default**) |
 | 0x000A | uint32 (0x23) | R/W | `ir_nec` | Write `(address << 16) | command` to transmit one NEC IR frame (GPIO3 IR LED) |
+| 0x000B | uint16 (0x21) | **R/O** | `evtlog_count` | Number of events stored in the persistent event ring |
+| 0x000C | uint16 (0x21) | R/W | `evtlog_select` | Cursor: write index `i` (0 = oldest) to select an event; refreshes 0x000B/0x000D/0x000E (not persisted) |
+| 0x000D | uint32 (0x23) | **R/O** | `evtlog_entry` | Packed selected event = `(type << 24) \| (boot << 16) \| arg` |
+| 0x000E | uint32 (0x23) | **R/O** | `evtlog_time` | `uptime_s` of the selected event |
 
-Writing a config attribute updates the live setting **and** persists it to NVS, with two
-exceptions: `0x0009 pump_mode` is applied via `pump_set_mode` (and persisted), while
-`0x000A ir_nec` is a **command-style** attribute — writing it transmits one NEC frame on
-the IR LED and is **not** persisted. `0x0008` is a read-only diagnostic mirror of the
-pump's `PUMP_FLAG_*` bitmask (maxrun-tripped / cooldown / dry-run-block / …).
+Writing a config attribute updates the live setting **and** persists it to NVS, with three
+exceptions: `0x0009 pump_mode` is applied via `pump_set_mode` (and persisted); `0x000A ir_nec`
+is a **command-style** attribute — writing it transmits one NEC frame on the IR LED and is
+**not** persisted; and `0x000C evtlog_select` is a **cursor** — writing it selects an event
+from the log and refreshes 0x000B/0x000D/0x000E, but is not itself a stored setting. `0x0008`
+is a read-only diagnostic mirror of the pump's `PUMP_FLAG_*` bitmask (maxrun-tripped /
+cooldown / dry-run-block / …).
 
 ### Pump mode (attr `0x0009`)
 
@@ -93,6 +99,32 @@ The Z2M converter exposes it as an `ir_nec` **number** on the `pump` endpoint, s
 drivable straight from Home Assistant (e.g. an automation writing the code for a given
 appliance).
 
+### Reading the event log (attrs `0x000B`–`0x000E`)
+
+The firmware keeps a bounded, wear-safe **persistent event ring** in a dedicated `evtlog`
+NVS partition (see `docs/DESIGN.md` §3 "Event log"). It is dumped to the serial console at
+every boot and is readable over Zigbee through a **cursor** on this cluster — you page
+through it one event at a time:
+
+1. Read `0x000B evtlog_count` to learn how many events are stored (`i` ranges `0 …
+   evtlog_count − 1`, `0` = oldest).
+2. **Write** `0x000C evtlog_select = i`. This selects event `i`; the firmware immediately
+   refreshes `0x000B`/`0x000D`/`0x000E` so a read-back returns that event.
+3. Read `0x000D evtlog_entry` (uint32) and `0x000E evtlog_time` (uint32) for event `i`.
+
+Unpack `evtlog_entry` as **`(type << 24) | (boot << 16) | arg`**:
+
+- `type` = `(entry >> 24) & 0xFF` — event type: `BOOT` (arg = reset reason),
+  `PUMP_ON`/`PUMP_OFF` (arg = status flags), `AUTO_START`/`AUTO_STOP`,
+  `MODE_CHANGE` (arg = pump mode), `IR_SENT` (arg = NEC command), `FACTORY_RESET`,
+  `FAULT` (arg = flags).
+- `boot` = `(entry >> 16) & 0xFF` — boot counter (which power cycle logged it).
+- `arg` = `entry & 0xFFFF` — the per-type argument above.
+
+`evtlog_time` is the event's **`uptime_s`** (seconds since that boot), not wall-clock — the
+board has no RTC. In Z2M the cursor is `evtlog_select` (writable number, `pump` endpoint) and
+`evtlog_count` / `evtlog_entry` / `evtlog_time` are read-only diagnostic numbers.
+
 ## 3. Entities exposed (via the Z2M converter)
 
 - `state_pump`, `state_auto` — two switches (multiEndpoint On/Off).
@@ -104,6 +136,9 @@ appliance).
 - `ir_nec` — config **number**, write `(address<<16)|command` to transmit a NEC frame
   (attr `0x000A`).
 - `status_flags` — read-only diagnostic number.
+- `evtlog_select` — writable number (event-log cursor, attr `0x000C`), plus read-only
+  diagnostic numbers `evtlog_count` (`0x000B`), `evtlog_entry` (`0x000D`) and
+  `evtlog_time` (`0x000E`). See "Reading the event log" above.
 - `identify`.
 
 ## 4. Pairing

@@ -19,6 +19,7 @@
 #include "nvs_store.h"
 #include "status_led.h"
 #include "ir_blaster.h"
+#include "event_log.h"
 
 #include <string.h>
 #include "sdkconfig.h"
@@ -127,6 +128,12 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
     u8  = (uint8_t)g_settings.mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IR_NEC,           ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
+#if CONFIG_PUMP_ENABLE_EVENTLOG
+    u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+    u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_SELECT,    ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_ENTRY,     ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_TIME,      ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+#endif
 
     return cl;
 }
@@ -347,13 +354,32 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             pump_set_mode(m);
             moisture_on_mode_change(m);
             g_settings.mode = m;
+            event_log_add(EVT_MODE_CHANGE, (uint16_t)m);
             break;
         }
         case ATTR_IR_NEC: {
             uint32_t code = *(uint32_t *)val;   /* (address<<16)|command */
             ir_send_nec((uint16_t)(code >> 16), (uint16_t)(code & 0xFFFF));
+            event_log_add(EVT_IR_SENT, (uint16_t)(code & 0xFFFF));
             return ESP_OK;                      /* transient action — do not persist */
         }
+#if CONFIG_PUMP_ENABLE_EVENTLOG
+        case ATTR_EVTLOG_SELECT: {
+            uint16_t idx = *(uint16_t *)val;
+            event_rec_t r;
+            uint16_t cnt = event_log_count();
+            uint32_t entry = 0, tms = 0;
+            if (event_log_get(idx, &r)) {
+                entry = ((uint32_t)r.type << 24) | ((uint32_t)r.boot << 16) | r.arg;
+                tms   = r.uptime_s;
+            }
+            /* we are already in the Zigbee stack task (action handler) — set directly */
+            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_EVTLOG_COUNT, &cnt, false);
+            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_EVTLOG_ENTRY, &entry, false);
+            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_EVTLOG_TIME, &tms, false);
+            return ESP_OK;   /* readout cursor — not persisted */
+        }
+#endif
         default:
             return ESP_OK;   /* unknown / read-only attr */
         }
@@ -553,6 +579,7 @@ void zigbee_report_moisture(int percent)
 void zigbee_factory_reset(void)
 {
     ESP_LOGW(TAG, "factory reset: leaving network + erasing zb storage");
+    event_log_add(EVT_FACTORY_RESET, 0);
     status_led_set(LED_STATE_CONFIG);
     esp_zb_factory_reset();   /* leaves network, erases zb_storage, and reboots */
 }

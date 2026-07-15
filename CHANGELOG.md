@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Persistent event log** — new `event_log.[ch]` module: a bounded (default 256 events ×
+  8 bytes), wear-safe event ring in a **dedicated `evtlog` NVS partition** (32 KB, added to
+  `partitions.csv`). Wraparound (oldest overwritten) means it never fills up; debounced
+  writes + the dedicated partition mean it never wears the flash out. Records `BOOT` (reset
+  reason), `PUMP_ON`/`PUMP_OFF` (status flags), `AUTO_START`/`AUTO_STOP`, `MODE_CHANGE`,
+  `IR_SENT` (NEC command), `FACTORY_RESET`, and `FAULT` (flags). The full log is **dumped to
+  the serial console at every boot** and is **readable over Zigbee** via a cursor on the
+  `0xFC00` config cluster: `0x000B evtlog_count` (u16, R/O), `0x000C evtlog_select` (u16, R/W —
+  write index `i`, 0 = oldest), `0x000D evtlog_entry` (u32, R/O = `(type<<24)|(boot<<16)|arg`),
+  `0x000E evtlog_time` (u32, R/O = `uptime_s`). Enabled by `CONFIG_PUMP_ENABLE_EVENTLOG`
+  (default y); capacity via `CONFIG_PUMP_EVENTLOG_CAPACITY` (default 256).
 - **IR NEC transmitter** on the on-board IR LED (GPIO3): new `ir_blaster` module (RMT +
   NEC encoder, vendored from the Apache-2.0 esp-idf `ir_nec_transceiver` example). Send a
   frame by writing config-cluster attr `0x000A ir_nec` (u32 = `(address << 16) | command`);

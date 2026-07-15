@@ -113,6 +113,10 @@ Attributes on EP10 (all read/write unless noted). A Zigbee2MQTT external convert
 | 0x0008 | u8  | **read-only** status flags bitmask (see `pump_control.h`) |
 | 0x0009 | u8  | `pump_mode` — 0 = relay (G2), 1 = transistor (G1), 2 = both (**default**). Writing calls `pump_set_mode`. |
 | 0x000A | u32 | `ir_nec` — write `(address << 16) | command` to transmit one NEC frame on the GPIO3 IR LED. Command-style (not persisted). |
+| 0x000B | u16 | **read-only** `evtlog_count` — number of events stored in the ring. |
+| 0x000C | u16 | `evtlog_select` — write index `i` (0 = oldest) to select an event; a **cursor** (not persisted). Writing refreshes 0x000B/0x000D/0x000E. |
+| 0x000D | u32 | **read-only** `evtlog_entry` — packed selected event = `(type << 24) \| (boot << 16) \| arg`. |
+| 0x000E | u32 | **read-only** `evtlog_time` — `uptime_s` of the selected event. |
 
 On/Off writes (EP10/11) land in the single `esp_zb_core_action_handler`,
 dispatched by `message->info.dst_endpoint`. EP10→`pump_set`, EP11→`scheduler_set_enabled`.
@@ -124,6 +128,32 @@ Attribute reporting pushes pump state (EP10 On/Off) and moisture (EP13 humidity)
 Time-of-day scheduling is **out of scope for firmware** (no RTC). Firmware does
 interval-based auto-watering; wall-clock schedules are done in Home Assistant
 (`docs/home-assistant/`).
+
+### Event log (module `event_log.[ch]`)
+
+A bounded, wear-safe **persistent event ring** (`CONFIG_PUMP_ENABLE_EVENTLOG`,
+default y). Records live in a **dedicated `evtlog` NVS partition** (32 KB, separate
+from settings/network storage so logging can never wear those out — see the
+partition list below). Capacity is fixed (`CONFIG_PUMP_EVENTLOG_CAPACITY`, default
+**256** events × **8 bytes** each); the ring **wraps around** (oldest overwritten) so
+it **can never fill up**, and flash writes are **debounced** so a burst of events
+costs at most one write — a dedicated partition + debouncing means it **can't wear
+the flash out**. The full log is **dumped to the serial console at every boot**, and
+is readable over Zigbee via a **cursor** on the `0xFC00` config cluster.
+
+Each record holds an event type, a boot counter, `uptime_s`, and a `u16` arg.
+Event types: `BOOT` (arg = reset reason), `PUMP_ON`/`PUMP_OFF` (arg = status flags),
+`AUTO_START`/`AUTO_STOP`, `MODE_CHANGE` (arg = pump mode), `IR_SENT` (arg = NEC
+command), `FACTORY_RESET`, `FAULT` (arg = flags).
+
+**Zigbee cursor readout.** Write an index `i` (0 = oldest) to `0x000C evtlog_select`;
+the firmware loads that record and refreshes `0x000B evtlog_count`,
+`0x000D evtlog_entry` = `(type << 24) | (boot << 16) | arg`, and `0x000E evtlog_time`
+= the event's `uptime_s`. Read those three attributes back to reconstruct the entry
+(so Home Assistant / Z2M can page through the ring one event at a time).
+
+**Partitions** (`partitions.csv`): `nvs`, `otadata`, `phy_init`, `ota_0`, `ota_1`,
+`zb_storage`, `zb_fct`, and the dedicated **`evtlog`** (data/nvs, 32 KB) for this log.
 
 ## 4. Modules (files under `main/`)
 
@@ -138,6 +168,7 @@ interval-based auto-watering; wall-clock schedules are done in Home Assistant
 | `status_led.[ch]` | WS2812 (power-enable GPIO10 + data GPIO11) state colors; blue LED activity. |
 | `button.[ch]` | GPIO9: short=water 5 s pulse (or cancel), double=toggle auto-water, long(>3s)=factory reset. |
 | `nvs_store.[ch]` | Persist `pump_settings_t`. |
+| `event_log.[ch]` | Bounded wear-safe persistent event ring in the dedicated `evtlog` NVS partition; serial dump at boot + Zigbee cursor readout (0xFC00 attrs 0x000B–0x000E). |
 | `zigbee_device.[ch]` | Stack init, endpoints/clusters, action handler, reporting, OTA client. |
 
 ## 5. LED states (WS2812, single pixel)

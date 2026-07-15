@@ -35,6 +35,10 @@
 #define ATTR_STATUS_FLAGS     0x0008  /* u8, read-only */
 #define ATTR_PUMP_MODE        0x0009  /* u8: 0=relay, 1=transistor, 2=both (default) */
 #define ATTR_IR_NEC           0x000A  /* u32: write (address<<16)|command -> transmit a NEC IR frame */
+#define ATTR_EVTLOG_COUNT     0x000B  /* u16, RO: number of stored events */
+#define ATTR_EVTLOG_SELECT    0x000C  /* u16, RW: write index i (0=oldest) to select an event */
+#define ATTR_EVTLOG_ENTRY     0x000D  /* u32, RO: (type<<24)|(boot<<16)|arg of the selected event */
+#define ATTR_EVTLOG_TIME      0x000E  /* u32, RO: uptime_s of the selected event */
 
 /* Start the Zigbee task (creates endpoints, registers handlers, starts the stack). */
 esp_err_t zigbee_device_start(void);

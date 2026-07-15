@@ -22,6 +22,7 @@
 #include "nvs_store.h"
 #include "zigbee_device.h"
 #include "ir_blaster.h"
+#include "event_log.h"
 
 static const char *TAG = "app";
 
@@ -47,6 +48,7 @@ static void on_pump_state(bool on, uint8_t flags)
     } else {
         status_led_set(scheduler_is_enabled() ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
     }
+    event_log_add(on ? EVT_PUMP_ON : EVT_PUMP_OFF, flags);
     zigbee_report_pump(on, flags);   /* no-op until the stack is up */
 }
 
@@ -54,6 +56,7 @@ static void on_pump_state(bool on, uint8_t flags)
  * already handles the actual on/off reporting). */
 static void on_sched_state(bool watering)
 {
+    event_log_add(watering ? EVT_AUTO_START : EVT_AUTO_STOP, 0);
     if (!pump_is_on()) {
         status_led_set(watering ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
     }
@@ -71,6 +74,10 @@ void app_main(void)
              g_settings.mode == PUMP_MODE_RELAY ? "relay" : "transistor",
              (unsigned)g_settings.max_runtime_s, g_settings.auto_enabled,
              g_settings.moisture_enabled);
+
+    /* 2b. Persistent event log — records this boot + reset cause and dumps the stored
+     *     history to the console (readable over Zigbee via cluster 0xFC00 attrs 0x000B..). */
+    event_log_init();
 
     /* 3. Push settings into the control core. */
     pump_set_mode(g_settings.mode);
