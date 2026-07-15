@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — on-hardware bring-up (2026-07-15, ESP32-H2 v1.2 / ECO5)
+- **Boot loop on real silicon:** the app image was stamped max chip rev v0.99 (ESP-IDF
+  5.4 default), but the dev-kit is ECO5 = **v1.2**, so the bootloader rejected the app
+  ("No bootable app partitions") ~2400×. Fixed with `CONFIG_ESP32H2_REV100_DEVELOPMENT=y`
+  (image max rev → v1.99); flashing no longer needs `esptool --force`.
+- **Boot robustness:** non-critical inits (status_led / moisture / scheduler / button /
+  zigbee) now log-and-continue instead of `ESP_ERROR_CHECK`-aborting, so one dud
+  peripheral can't reboot-loop the device (only `pump_control_init` stays fatal). App
+  rollback disabled for first bring-up.
+- **Verified on hardware:** boots stable, the Zigbee stack runs and retries network
+  steering (no coordinator present yet) — no reboot loop.
+
 ### Changed
 - **Button short-press now waters for 5 s** (`pump_run_for(BUTTON_PUMP_PULSE_S)`, a timed
   auto-off pulse) instead of a latching on/off toggle; pressing again mid-run cancels it.
