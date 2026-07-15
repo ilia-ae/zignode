@@ -11,6 +11,9 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # ---- Zigbee (classic esp_zb_* API, esp-zigbee-lib 1.6.x) ----
 CONFIG_ZB_ENABLED=y
+# Pin join to the coordinator's channel (this deployment's Z2M/UZG-01 is on channel 11).
+# Set to 0 to scan all channels.
+CONFIG_PUMP_ZB_PRIMARY_CHANNEL=11
 # Role: Coordinator/Router build so we can run as a mains-powered ROUTER (ZR).
 # To build a sleepy End Device instead, set CONFIG_ZB_ZED=y (and remove ZCZR).
 CONFIG_ZB_ZCZR=y

@@ -99,6 +99,15 @@ static const char *TAG = "zb";
 #define ESP_ZB_PRIMARY_CHANNEL_MASK  ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK
 #endif
 
+/* Optionally pin network steering to ONE channel (CONFIG_PUMP_ZB_PRIMARY_CHANNEL = 11..26).
+ * ESP32-H2 all-channel scanning is unreliable when joining a busy network; pinning to the
+ * coordinator's channel makes the join fast + deterministic. 0 (default) = scan all. */
+#if defined(CONFIG_PUMP_ZB_PRIMARY_CHANNEL) && (CONFIG_PUMP_ZB_PRIMARY_CHANNEL >= 11) && (CONFIG_PUMP_ZB_PRIMARY_CHANNEL <= 26)
+#define PUMP_CHANNEL_MASK  (1UL << (CONFIG_PUMP_ZB_PRIMARY_CHANNEL))
+#else
+#define PUMP_CHANNEL_MASK  ESP_ZB_PRIMARY_CHANNEL_MASK
+#endif
+
 static bool s_stack_started = false;
 
 /* ---------------------------------------------------------------------------
@@ -522,7 +531,7 @@ static void esp_zb_task(void *arg)
     esp_zb_ep_list_t *ep_list = build_endpoints();
     esp_zb_device_register(ep_list);
     esp_zb_core_action_handler_register(zb_action_handler);
-    esp_zb_set_primary_network_channel_set(ESP_ZB_PRIMARY_CHANNEL_MASK);
+    esp_zb_set_primary_network_channel_set(PUMP_CHANNEL_MASK);
 
     ESP_ERROR_CHECK(esp_zb_start(false));
     esp_zb_stack_main_loop();

@@ -59,4 +59,14 @@ menu "Plant Pump (M5NanoH2)"
             Number of events kept. Each record is 8 bytes; 256 -> a 2 KB blob, well
             within the 32 KB 'evtlog' partition.
 
+    config PUMP_ZB_PRIMARY_CHANNEL
+        int "Zigbee join channel (11-26; 0 = scan all channels)"
+        default 0
+        range 0 26
+        help
+            Pin network steering to a single Zigbee channel matching your coordinator
+            (e.g. 11). ESP32-H2 all-channel scanning is unreliable joining a busy mesh;
+            pinning the coordinator's channel makes the join fast and deterministic.
+            0 = scan all channels.
+
 endmenu
