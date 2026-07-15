@@ -28,14 +28,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   persist the button's auto-water toggle, add an NVS write mutex, remove dead Kconfig
   options, `#include "esp_system.h"`.
 
+### Build — first real compile (ESP-IDF v5.4, esp32h2)
+- Corrected managed-component pins: `esp-zboss-lib` has no `1.6.5+` (its numbering
+  differs from `esp-zigbee-lib`) and `led_strip` tops out at `2.5.x`. Now
+  `esp-zigbee-lib ~1.6.0` + `esp-zboss-lib ~1.6.0` + `led_strip ^2.5.0` → resolves to
+  **1.6.8 / 1.6.4 / 2.5.5** (the pair Espressif's own examples use).
+- `status_led.c`: use the `led_strip` **2.5.x** config API (`led_pixel_format` /
+  `LED_PIXEL_FORMAT_GRB`) instead of the 3.x `color_component_format`; made
+  `status_led.h` self-contained (`#include <stdbool.h>`).
+- Result: **clean build**, no errors — `zigbee_device.c` (all `esp_zb` API, custom
+  cluster, OTA, reporting, the added `ESP_ZB_*_CONFIG()` macros) compiles and links.
+
 ## [0.1.0] - 2026-07-15
 
 Initial firmware for the M5Stack M5NanoH2 (ESP32-H2), built with ESP-IDF v5.4 and
 the classic `esp_zb_*` API (`esp-zigbee-lib` 1.6.x).
 
-> **Status:** not yet compiled or flashed — pending on-device verification. Version-
-> sensitive spots in the `esp_zb` API are tagged `VERIFY` in-source for the first
-> build/review pass.
+> **Status:** compiles & links cleanly for **esp32h2** (ESP-IDF v5.4 — app image
+> `0x9ee70` ≈ 643 KB, 59 % of the 1.5 MB OTA slot free). **Not yet flashed/run on real
+> hardware** — on-device behaviour (Zigbee join, OTA, actuator timing) still to verify.
 
 ### Added
 - **Two pump actuator modes** with a single safety-owning `pump_set()` choke-point:
