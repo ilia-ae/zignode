@@ -1,0 +1,114 @@
+/*
+ * app_main.c — boot-safe startup + inter-module wiring.
+ *
+ * Startup order is load-bearing (docs/DESIGN.md §2): the pump is forced to a safe
+ * OFF state BEFORE NVS, the radio, or any other subsystem comes up. Everything the
+ * pump can be turned on by (Zigbee, button, scheduler) is started only afterwards.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Ilia Arestov
+ */
+#include "sdkconfig.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+
+#include "app_config.h"
+#include "board_pins.h"
+#include "pump_control.h"
+#include "moisture.h"
+#include "scheduler.h"
+#include "status_led.h"
+#include "button.h"
+#include "nvs_store.h"
+#include "zigbee_device.h"
+
+static const char *TAG = "app";
+
+/* ---- callbacks wired between modules ---- */
+
+/* Pump state changed (manual, zigbee, scheduler or a max-runtime cutoff). Reflect it
+ * on the RGB LED and push it up to Home Assistant over Zigbee. */
+static void on_pump_state(bool on, uint8_t flags)
+{
+    if (flags & (PUMP_FLAG_DRYRUN_BLOCK | PUMP_FLAG_SENSOR_FAULT)) {
+        status_led_set(LED_STATE_DRYRUN);
+    } else if (on) {
+        status_led_set(LED_STATE_PUMPING);
+    } else {
+        status_led_set(scheduler_is_enabled() ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
+    }
+    zigbee_report_pump(on, flags);   /* no-op until the stack is up */
+}
+
+/* Scheduler entered/left an auto-watering pulse (LED hint only; the pump callback
+ * already handles the actual on/off reporting). */
+static void on_sched_state(bool watering)
+{
+    if (!pump_is_on()) {
+        status_led_set(watering ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
+    }
+}
+
+void app_main(void)
+{
+    /* 1. SAFETY FIRST — park both actuators OFF before anything else. */
+    ESP_ERROR_CHECK(pump_control_init());
+
+    /* 2. Persistent settings. */
+    nvs_store_init();
+    pump_settings_load(&g_settings);
+    ESP_LOGI(TAG, "settings: mode=%s max_runtime=%us auto=%d moisture=%d",
+             g_settings.mode == PUMP_MODE_RELAY ? "relay" : "transistor",
+             (unsigned)g_settings.max_runtime_s, g_settings.auto_enabled,
+             g_settings.moisture_enabled);
+
+    /* 3. Push settings into the control core. */
+    pump_set_mode(g_settings.mode);
+    pump_set_max_runtime_s(g_settings.max_runtime_s);
+    pump_set_min_off_time_s(g_settings.min_off_time_s);
+
+    /* 4. Status LED (shows boot / joining while the rest comes up). */
+    ESP_ERROR_CHECK(status_led_init());
+    status_led_set(LED_STATE_BOOT);
+
+    /* 5. Soil-moisture sensor on the Grove pin the active mode doesn't drive. */
+#if CONFIG_PUMP_ENABLE_MOISTURE
+    if (g_settings.moisture_enabled) {
+        moisture_set_calibration(g_settings.moist_raw_air, g_settings.moist_raw_water);
+        moisture_set_enabled(true);
+        ESP_ERROR_CHECK(moisture_init());
+        moisture_on_mode_change(g_settings.mode);
+    } else {
+        moisture_set_enabled(false);
+    }
+#endif
+
+    /* 6. Interval auto-watering loop (also does periodic moisture read + reporting +
+     *    dry-run gating; the pump can only ever run through pump_run_for()). */
+#if CONFIG_PUMP_ENABLE_SCHEDULER
+    ESP_ERROR_CHECK(scheduler_init());
+    scheduler_set_interval_s(g_settings.auto_interval_s);
+    scheduler_set_duration_s(g_settings.auto_duration_s);
+    scheduler_set_thresholds(g_settings.dry_threshold_pct, g_settings.wet_threshold_pct);
+    scheduler_register_state_cb(on_sched_state);
+    scheduler_set_enabled(g_settings.auto_enabled);
+#endif
+
+    /* 7. Physical button. */
+    ESP_ERROR_CHECK(button_init());
+
+    /* 8. Wire the pump state callback (LED + Zigbee reporting). */
+    pump_register_state_cb(on_pump_state);
+
+    /* 9. Bring up the radio LAST. */
+    status_led_set(LED_STATE_JOINING);
+    ESP_ERROR_CHECK(zigbee_device_start());
+
+    /* Reaching here means init succeeded — confirm the image so the bootloader's
+     * rollback watchdog (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) keeps it. A crash
+     * before this point reverts to the previous slot, which is what we want for a
+     * bad OTA image. No-op if the image isn't in the pending-verify state. */
+    esp_ota_mark_app_valid_cancel_rollback();
+
+    ESP_LOGI(TAG, "M5NanoH2 plant pump ready");
+}

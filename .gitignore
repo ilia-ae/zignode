@@ -1,0 +1,25 @@
+# ---- ESP-IDF build artifacts ----
+build/
+managed_components/
+dependencies.lock
+
+# Generated Kconfig / project config (keep sdkconfig.defaults, drop the rest)
+sdkconfig
+sdkconfig.old
+sdkconfig.ci
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+
+# ---- Editor / OS ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# ---- Flash / debug scratch ----
+*.bin.bak
+*.log
+/flash_args

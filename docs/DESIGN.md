@@ -1,0 +1,141 @@
+# M5NanoH2 Plant Pump — Design & Firmware Contract
+
+This document is the single source of truth for the firmware. Every module is
+implemented against the headers described here. If code and this document
+disagree, this document wins until it is updated.
+
+## 1. Hardware (verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`)
+
+Board: **M5Stack NanoH2 Dev Kit**, SoC **ESP32-H2FH4S** (RISC-V, 96 MHz, 4 MB
+flash, 320 KB SRAM). Radios: **BLE 5 + IEEE 802.15.4** (Zigbee 3.0 / Thread /
+Matter-over-Thread). **No Wi-Fi.** Programming/console over **native
+USB-Serial-JTAG** (GPIO26/27), no UART bridge.
+
+| Silkscreen | GPIO | ADC | Role in this firmware |
+|-----------|------|-----|-----------------------|
+| **G1** (Grove white) | GPIO1 | ADC1_CH0 | Transistor/MOSFET gate — **active-HIGH** (HIGH = pump ON). Also moisture ADC in relay mode. |
+| **G2** (Grove yellow) | GPIO2 | ADC1_CH1 | Relay `IN` — **active-LOW** (LOW = pump ON). Also moisture ADC in transistor mode. |
+| 5V / GND (Grove) | — | — | Sensor / relay module power + ground. |
+| G3 | GPIO3 | ADC1_CH2 | On-board **IR LED** (optional feature). |
+| G4 | GPIO4 | — | On-board **blue LED** (active-HIGH) — activity blink. |
+| G9 | GPIO9 | — | **BOOT/user button** (active-LOW, external pull-up). |
+| G10 | GPIO10 | — | **WS2812 power-enable** (drive HIGH to power the RGB LED). |
+| G11 | GPIO11 | — | **WS2812 data** (single RGB pixel). |
+
+> ESP32-H2 strapping pins: GPIO2, GPIO3, GPIO8, GPIO9, GPIO25. G2=GPIO2 (MTMS)
+> is a strapping pin but is only sampled at reset; using it as a runtime output
+> for the relay is fine. External resistors (below) keep it safe through reset.
+
+### Required external wiring (safety-critical)
+
+- **Relay path (G2, active-LOW):** external **pull-up 10 kΩ from G2 → 3V3** so the
+  relay reads de-energized during the power-on-reset Hi-Z window. Use an
+  opto-isolated relay board; drive `IN` from 3V3, power the coil from 5V.
+  Mandatory for AC / mains pumps (galvanic isolation).
+- **Transistor path (G1, active-HIGH):** **100 Ω** gate series resistor, **10 kΩ**
+  gate pull-down (G1 → GND) so the FET is OFF at boot, **flyback diode** across the
+  DC pump. Use a true logic-level N-MOSFET (AO3400 / SI2302 / IRLML0030). DC pumps
+  only (5/12/24 V) — never switch mains with a bare FET.
+
+### The 2-pin constraint (important)
+
+The Grove port exposes only G1 and G2 as user signals, and the two pump modes
+consume both. Therefore the **soil-moisture sensor uses the Grove pin that the
+active mode does NOT drive**:
+
+- **Relay mode:** pump on G2 → moisture ADC reads **G1 (ADC1_CH0)**.
+- **Transistor mode:** pump on G1 → moisture ADC reads **G2 (ADC1_CH1)**.
+
+If both actuators are physically wired (both pins are pump outputs), the moisture
+sensor must be disabled (`moisture_enabled = false`). Do not hot-swap `mode` at
+runtime while a moisture sensor is attached to the pin the new mode will drive —
+`moisture_on_mode_change()` re-points the ADC and logs a warning / disables the
+sensor if it would collide with the pump pin.
+
+## 2. Control invariants (safety first)
+
+1. **Boot-safe OFF before radios.** `pump_control_init()` is the FIRST hardware
+   call in `app_main`, before Zigbee/NVS-heavy init. It sets both pins to their
+   inactive-safe level (G2=HIGH, G1=LOW) and latches OFF. The pump only ever turns
+   on in response to an explicit, currently-valid command.
+2. **Single choke-point.** `pump_set(bool)` is the ONLY place that writes G1/G2 to
+   drive the load. Mode logic: relay → write G2 (active-low), park G1 LOW;
+   transistor → write G1 (active-high), park G2 HIGH. On mode change: force both
+   OFF, then arm the selected driver.
+3. **Max-runtime watchdog.** Every ON transition arms a one-shot `esp_timer` for
+   `max_runtime_s` (default 300, hard ceiling 3600). On expiry → forced `pump_set(false)`
+   regardless of connectivity, and set `PUMP_FLAG_MAXRUN_TRIPPED`. OFF cancels it.
+4. **Task Watchdog (TWDT)** enabled: a firmware hang resets the MCU; reset returns
+   the pads to Hi-Z, and the external resistors re-park the pump OFF.
+5. **Min-off cooldown.** Enforce `min_off_time_s` between a stop and the next start
+   (protects motor + relay contacts). A blocked start returns `ESP_ERR_INVALID_STATE`
+   and sets `PUMP_FLAG_COOLDOWN`.
+6. **Dry-run gate.** `pump_set_run_permitted(false)` (from the moisture module on a
+   sensor fault or out-of-range read, when configured fail-safe) blocks starts and
+   sets `PUMP_FLAG_DRYRUN_BLOCK`. Sensor fault is treated as "unsafe → do not run".
+
+## 3. Zigbee model (classic `esp_zb_*` API, esp-zigbee-lib 1.6.7)
+
+Role: **Router (ZCZR)** by default (mains-powered). Native 802.15.4 radio.
+One `esp_zb_ep_list_t`, four endpoints, one `esp_zb_device_register()`.
+
+| EP | Name | HA device id | Clusters (server unless noted) | Meaning |
+|----|------|--------------|--------------------------------|---------|
+| **10** | Pump | On/Off Output (0x0009) | Basic, Identify, On/Off, **0xFC00 config (plain custom)**, OTA Upgrade (client) | Main pump on/off. `onTime` supports timed-on. |
+| **11** | Auto-water | On/Off Output | Basic-min, On/Off | ON = enable moisture/interval auto-watering. |
+| **12** | Mode | On/Off Output | Basic-min, On/Off | OFF = relay (G2), ON = transistor (G1). |
+| **13** | Soil | (sensor) | Basic-min, Relative Humidity Measurement (0x0405) | Soil moisture 0–100 % (reported as humidity %). |
+
+**Custom config cluster `0xFC00`** — a **plain (non-manufacturer-specific) custom
+cluster**; its attributes carry **no** manufacturer code, and the Z2M converter must
+omit `manufacturerCode` too. (The `0x131B` id is used only for the OTA image, not here.)
+Attributes on EP10 (all read/write unless noted). A Zigbee2MQTT external converter
+(`docs/zigbee2mqtt/`) exposes these as HA numbers:
+
+| Attr | Type | Meaning |
+|------|------|---------|
+| 0x0000 | u16 | `max_runtime_s` (clamped ≤ 3600) |
+| 0x0001 | u16 | `min_off_time_s` |
+| 0x0002 | u8  | `dry_threshold_pct` (start auto below) |
+| 0x0003 | u8  | `wet_threshold_pct` (stop auto above) |
+| 0x0004 | u32 | `auto_interval_s` |
+| 0x0005 | u16 | `auto_duration_s` |
+| 0x0006 | u16 | `moist_raw_air` (dry calibration) |
+| 0x0007 | u16 | `moist_raw_water` (wet calibration) |
+| 0x0008 | u8  | **read-only** status flags bitmask (see `pump_control.h`) |
+
+On/Off writes (EP10/11/12) land in the single `esp_zb_core_action_handler`,
+dispatched by `message->info.dst_endpoint`. EP10→`pump_set`, EP11→`scheduler_set_enabled`,
+EP12→`pump_set_mode`. Custom-cluster writes update settings + persist to NVS.
+Attribute reporting pushes pump state (EP10 On/Off) and moisture (EP13 humidity).
+
+Time-of-day scheduling is **out of scope for firmware** (no RTC). Firmware does
+interval-based auto-watering; wall-clock schedules are done in Home Assistant
+(`docs/home-assistant/`).
+
+## 4. Modules (files under `main/`)
+
+| File | Responsibility |
+|------|----------------|
+| `app_main.c` | Boot-safe init order, wire callbacks, start subsystems. |
+| `board_pins.h` | GPIO map (this board only). |
+| `app_config.h` | Compile-time defaults. |
+| `pump_control.[ch]` | `pump_set`, mode, mutual-exclusion, max-runtime, min-off, dry-run, flags. |
+| `moisture.[ch]` | ADC oneshot on the free Grove pin, calibration, %; hysteresis handled by scheduler. |
+| `scheduler.[ch]` | Interval auto-watering gated by moisture + all pump safety. |
+| `status_led.[ch]` | WS2812 (power-enable GPIO10 + data GPIO11) state colors; blue LED activity. |
+| `button.[ch]` | GPIO9: short=toggle pump, double=toggle auto-water, long(>3s)=factory reset. |
+| `nvs_store.[ch]` | Persist `pump_settings_t`. |
+| `zigbee_device.[ch]` | Stack init, endpoints/clusters, action handler, reporting, OTA client. |
+
+## 5. LED states (WS2812, single pixel)
+
+boot=white pulse · joining=blue blink · joined-idle=dim green · pumping=solid cyan ·
+auto-wait=dim teal · dry-run/blocked=amber · error=red blink · identify=fast white ·
+config=magenta. Blue on-board LED = brief activity flash on each Zigbee command.
+
+## 6. Build / flash (see docs/BUILD.md)
+
+esp-idf **v5.4**, target **esp32h2**. `idf.py set-target esp32h2 build`.
+Flash over USB-Serial-JTAG: `idf.py -p <port> flash monitor` (hold button/GPIO9
+while plugging in for download mode if needed). OTA via Zigbee (dual `ota_0/ota_1`).

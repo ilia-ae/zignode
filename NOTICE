@@ -1,0 +1,27 @@
+M5NanoH2 Plant Pump
+Copyright (c) 2026 Ilia Arestov
+
+This product's original source code is licensed under the MIT License (see LICENSE).
+
+This product includes software developed by Espressif Systems (Shanghai) Co., Ltd.,
+licensed under the Apache License, Version 2.0:
+
+  - ESP-IDF ADC oneshot-read peripheral example, adapted into main/moisture.c.
+    https://github.com/espressif/esp-idf/tree/master/examples/peripherals/adc/oneshot_read
+
+  - espressif/led_strip managed component, used by main/status_led.c and fetched
+    at build time via main/idf_component.yml (not vendored in this tree).
+    https://components.espressif.com/components/espressif/led_strip
+
+  Copyright (c) Espressif Systems (Shanghai) Co., Ltd.
+
+You may obtain a copy of the Apache License, Version 2.0 at:
+
+  https://www.apache.org/licenses/LICENSE-2.0
+
+Files copied verbatim retain their original Apache-2.0 SPDX header and Espressif
+copyright line. A complete inventory of all third-party origins — including the
+public-domain (CC0-1.0 / Unlicense) Espressif esp-zigbee-sdk and RMT led_strip
+examples, the M5Stack MIT documentation used for board pin facts, and the GPL-3.0
+community projects used strictly as clean-room architecture references (never
+copied) — is provided in THIRD_PARTY_NOTICES.md.

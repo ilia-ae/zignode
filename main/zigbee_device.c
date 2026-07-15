@@ -1,0 +1,566 @@
+/*
+ * zigbee_device.c — Zigbee stack, endpoints/clusters, action handler, reporting, OTA.
+ * Classic esp_zb_* API (esp-zigbee-lib 1.6.x). Commissioning skeleton adapted from the
+ * public-domain (CC0-1.0) Espressif esp-zigbee-sdk HA_on_off_light example; the
+ * endpoint/cluster layout, dispatch and safety wiring are ours (clean-room).
+ *
+ * NOTE: this board has no local compiler in the authoring environment. Spots that are
+ * version-sensitive in the esp_zb API are tagged `VERIFY` for the review pass / first
+ * on-device build. The core control logic (pump_control.c) is independent of these.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Ilia Arestov
+ */
+#include "zigbee_device.h"
+#include "app_config.h"
+#include "pump_control.h"
+#include "scheduler.h"
+#include "moisture.h"
+#include "nvs_store.h"
+#include "status_led.h"
+
+#include <string.h>
+#include "sdkconfig.h"
+#include "esp_log.h"
+#include "esp_check.h"
+#include "nvs_flash.h"
+#include "esp_system.h"     /* esp_restart() */
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "esp_zigbee_core.h"
+#include "ha/esp_zigbee_ha_standard.h"
+
+#if CONFIG_PUMP_ENABLE_OTA
+#include "esp_ota_ops.h"
+#include "esp_app_format.h"
+#endif
+
+static const char *TAG = "zb";
+
+/* Basic-cluster identity — MUST match the Z2M converter's zigbeeModel/vendor. */
+#define ZB_MANUF_NAME  "\x07" "ilia-ae"              /* len 7  */
+#define ZB_MODEL_NAME  "\x12" "M5NanoH2.PlantPump"    /* len 18 */
+
+#define HA_ON_OFF_OUTPUT_DEVICE_ID  ESP_ZB_HA_ON_OFF_OUTPUT_DEVICE_ID
+#define HUMIDITY_SENSOR_DEVICE_ID   0x0307            /* generic sensor device id (Z2M binds by cluster) */
+
+#ifndef ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT
+#define ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT 0x0405
+#endif
+
+/* ---------------------------------------------------------------------------
+ * Per-application config macros. In the Espressif esp-zigbee-sdk examples these
+ * are defined locally in each example's header (they encode app choices: role,
+ * max children, ED timeouts, channel mask) and are NOT shipped by the library.
+ * Guarded with #ifndef so a future lib that does provide them still wins.
+ * VERIFY the RADIO/HOST field names against the pinned esp-zigbee-lib on first build.
+ * ------------------------------------------------------------------------- */
+#ifndef INSTALLCODE_POLICY_ENABLE
+#define INSTALLCODE_POLICY_ENABLE  false
+#endif
+#ifndef ED_AGING_TIMEOUT
+#define ED_AGING_TIMEOUT  ESP_ZB_ED_AGING_TIMEOUT_64MIN
+#endif
+#ifndef ED_KEEP_ALIVE
+#define ED_KEEP_ALIVE  3000       /* ms */
+#endif
+#ifndef MAX_CHILDREN
+#define MAX_CHILDREN  10
+#endif
+#ifndef ESP_ZB_ZR_CONFIG
+#define ESP_ZB_ZR_CONFIG()                                    \
+    {                                                         \
+        .esp_zb_role = ESP_ZB_DEVICE_TYPE_ROUTER,             \
+        .install_code_policy = INSTALLCODE_POLICY_ENABLE,     \
+        .nwk_cfg.zczr_cfg = { .max_children = MAX_CHILDREN }, \
+    }
+#endif
+#ifndef ESP_ZB_ZED_CONFIG
+#define ESP_ZB_ZED_CONFIG()                                   \
+    {                                                         \
+        .esp_zb_role = ESP_ZB_DEVICE_TYPE_ED,                 \
+        .install_code_policy = INSTALLCODE_POLICY_ENABLE,     \
+        .nwk_cfg.zed_cfg = {                                  \
+            .ed_timeout = ED_AGING_TIMEOUT,                   \
+            .keep_alive = ED_KEEP_ALIVE,                      \
+        },                                                    \
+    }
+#endif
+#ifndef ESP_ZB_DEFAULT_RADIO_CONFIG
+#define ESP_ZB_DEFAULT_RADIO_CONFIG()  { .radio_mode = ZB_RADIO_MODE_NATIVE }
+#endif
+#ifndef ESP_ZB_DEFAULT_HOST_CONFIG
+#define ESP_ZB_DEFAULT_HOST_CONFIG()   { .host_connection_mode = ZB_HOST_CONNECTION_MODE_NONE }
+#endif
+#ifndef ESP_ZB_PRIMARY_CHANNEL_MASK
+#define ESP_ZB_PRIMARY_CHANNEL_MASK  ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK
+#endif
+
+static bool s_stack_started = false;
+
+/* ---------------------------------------------------------------------------
+ * Endpoint / cluster construction
+ * ------------------------------------------------------------------------- */
+
+#if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER
+/* Custom config cluster 0xFC00 (plain custom cluster, no manufacturer framing). */
+static esp_zb_attribute_list_t *create_cfg_cluster(void)
+{
+    esp_zb_attribute_list_t *cl = esp_zb_zcl_attr_list_create(PUMP_CFG_CLUSTER_ID);
+
+    uint16_t u16;
+    uint32_t u32;
+    uint8_t  u8;
+    const uint8_t RW = ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE;
+    const uint8_t RO = ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY;
+
+    u16 = g_settings.max_runtime_s;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MAX_RUNTIME_S,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = g_settings.min_off_time_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MIN_OFF_TIME_S,  ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u8  = g_settings.dry_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_DRY_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u8  = g_settings.wet_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WET_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u32 = g_settings.auto_interval_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_INTERVAL_S, ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
+    u16 = g_settings.auto_duration_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_DURATION_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = g_settings.moist_raw_air;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_AIR,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = g_settings.moist_raw_water; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_WATER, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+
+    return cl;
+}
+#endif /* CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER */
+
+#if CONFIG_PUMP_ENABLE_OTA
+/* OTA Upgrade client cluster (see esp_zigbee_ota/ota_client). VERIFY struct/field names. */
+#define OTA_UPGRADE_MANUFACTURER  0x131B
+#define OTA_UPGRADE_IMAGE_TYPE    0x1011
+#define OTA_UPGRADE_FILE_VERSION  0x01010100
+#define OTA_UPGRADE_HW_VERSION    0x0101
+#define OTA_UPGRADE_MAX_DATA_SIZE 223
+
+static esp_zb_attribute_list_t *create_ota_cluster(void)
+{
+    esp_zb_ota_cluster_cfg_t ota_cfg = {
+        .ota_upgrade_file_version        = OTA_UPGRADE_FILE_VERSION,
+        .ota_upgrade_downloaded_file_ver = 0xFFFFFFFF,
+        .ota_upgrade_manufacturer        = OTA_UPGRADE_MANUFACTURER,
+        .ota_upgrade_image_type          = OTA_UPGRADE_IMAGE_TYPE,
+    };
+    esp_zb_attribute_list_t *ota = esp_zb_ota_cluster_create(&ota_cfg);
+
+    esp_zb_zcl_ota_upgrade_client_variable_t var = {
+        .timer_query   = ESP_ZB_ZCL_OTA_UPGRADE_QUERY_TIMER_COUNT_DEF,
+        .hw_version    = OTA_UPGRADE_HW_VERSION,
+        .max_data_size = OTA_UPGRADE_MAX_DATA_SIZE,
+    };
+    esp_zb_ota_cluster_add_attr(ota, ESP_ZB_ZCL_ATTR_OTA_UPGRADE_CLIENT_DATA_ID, &var);
+    return ota;
+}
+#endif /* CONFIG_PUMP_ENABLE_OTA */
+
+/* EP10 — Pump: Basic(+identity) + Identify + On/Off + custom 0xFC00 + OTA client. */
+static esp_zb_cluster_list_t *create_pump_ep(void)
+{
+    esp_zb_on_off_light_cfg_t cfg = ESP_ZB_DEFAULT_ON_OFF_LIGHT_CONFIG();
+    esp_zb_cluster_list_t *cl = esp_zb_on_off_light_clusters_create(&cfg);
+
+    /* stamp manufacturer + model onto the Basic cluster so Z2M identifies us */
+    esp_zb_cluster_list_t *iter = cl; (void)iter;
+    esp_zb_attribute_list_t *basic = esp_zb_cluster_list_get_cluster(
+        cl, ESP_ZB_ZCL_CLUSTER_ID_BASIC, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    if (basic) {
+        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, (void *)ZB_MANUF_NAME);
+        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, (void *)ZB_MODEL_NAME);
+    }
+
+#if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER
+    esp_zb_cluster_list_add_custom_cluster(cl, create_cfg_cluster(), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+#endif
+#if CONFIG_PUMP_ENABLE_OTA
+    esp_zb_cluster_list_add_ota_cluster(cl, create_ota_cluster(), ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE);
+#endif
+    return cl;
+}
+
+/* EP11/EP12 — a bare On/Off Output endpoint (Identify + On/Off only; Basic lives on EP10). */
+static esp_zb_cluster_list_t *create_onoff_ep(void)
+{
+    esp_zb_cluster_list_t *cl = esp_zb_zcl_cluster_list_create();
+
+    esp_zb_identify_cluster_cfg_t id_cfg = { .identify_time = 0 };
+    esp_zb_cluster_list_add_identify_cluster(cl, esp_zb_identify_cluster_create(&id_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    esp_zb_on_off_cluster_cfg_t onoff_cfg = { .on_off = false };
+    esp_zb_cluster_list_add_on_off_cluster(cl, esp_zb_on_off_cluster_create(&onoff_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    return cl;
+}
+
+/* EP13 — Soil: Basic(min) + Identify + Relative Humidity Measurement (soil % as humidity). */
+static esp_zb_cluster_list_t *create_soil_ep(void)
+{
+    esp_zb_cluster_list_t *cl = esp_zb_zcl_cluster_list_create();
+
+    esp_zb_basic_cluster_cfg_t basic_cfg = {
+        .zcl_version = ESP_ZB_ZCL_BASIC_ZCL_VERSION_DEFAULT_VALUE,
+        .power_source = 0x01,   /* mains */
+    };
+    esp_zb_cluster_list_add_basic_cluster(cl, esp_zb_basic_cluster_create(&basic_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    esp_zb_identify_cluster_cfg_t id_cfg = { .identify_time = 0 };
+    esp_zb_cluster_list_add_identify_cluster(cl, esp_zb_identify_cluster_create(&id_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    /* Relative Humidity Measurement 0x0405 (measured value in centi-%RH: 0..10000). */
+    esp_zb_humidity_meas_cluster_cfg_t hum_cfg = {
+        .measured_value = 0,
+        .min_value = 0,
+        .max_value = 10000,
+    };
+    esp_zb_cluster_list_add_humidity_meas_cluster(cl, esp_zb_humidity_meas_cluster_create(&hum_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    return cl;
+}
+
+static esp_zb_ep_list_t *build_endpoints(void)
+{
+    esp_zb_ep_list_t *ep_list = esp_zb_ep_list_create();
+
+    esp_zb_endpoint_config_t ep_pump = {
+        .endpoint = EP_PUMP, .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .app_device_id = HA_ON_OFF_OUTPUT_DEVICE_ID, .app_device_version = 0,
+    };
+    esp_zb_ep_list_add_ep(ep_list, create_pump_ep(), ep_pump);
+
+    esp_zb_endpoint_config_t ep_auto = {
+        .endpoint = EP_AUTOWATER, .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .app_device_id = HA_ON_OFF_OUTPUT_DEVICE_ID, .app_device_version = 0,
+    };
+    esp_zb_ep_list_add_ep(ep_list, create_onoff_ep(), ep_auto);
+
+    esp_zb_endpoint_config_t ep_mode = {
+        .endpoint = EP_MODE, .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .app_device_id = HA_ON_OFF_OUTPUT_DEVICE_ID, .app_device_version = 0,
+    };
+    esp_zb_ep_list_add_ep(ep_list, create_onoff_ep(), ep_mode);
+
+    esp_zb_endpoint_config_t ep_soil = {
+        .endpoint = EP_SOIL, .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .app_device_id = HUMIDITY_SENSOR_DEVICE_ID, .app_device_version = 0,
+    };
+    esp_zb_ep_list_add_ep(ep_list, create_soil_ep(), ep_soil);
+
+    return ep_list;
+}
+
+/* ---------------------------------------------------------------------------
+ * Attribute reporting (periodic) for On/Off (EP10) and Humidity (EP13)
+ * ------------------------------------------------------------------------- */
+static void configure_reporting(void)
+{
+    esp_zb_zcl_reporting_info_t rep_onoff = {
+        .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
+        .ep           = EP_PUMP,
+        .cluster_id   = ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+        .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+        .attr_id      = ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID,
+        .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .manuf_code   = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC,
+        .u.send_info  = {
+            .min_interval = REPORT_MIN_INTERVAL_S, .max_interval = REPORT_MAX_INTERVAL_S,
+            .def_min_interval = REPORT_MIN_INTERVAL_S, .def_max_interval = REPORT_MAX_INTERVAL_S,
+            .delta.u8 = 1,
+        },
+    };
+    esp_zb_zcl_update_reporting_info(&rep_onoff);
+
+    esp_zb_zcl_reporting_info_t rep_hum = {
+        .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
+        .ep           = EP_SOIL,
+        .cluster_id   = ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT,
+        .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+        .attr_id      = 0x0000,   /* MeasuredValue */
+        .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .manuf_code   = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC,
+        .u.send_info  = {
+            .min_interval = REPORT_MIN_INTERVAL_S, .max_interval = REPORT_MAX_INTERVAL_S,
+            .def_min_interval = REPORT_MIN_INTERVAL_S, .def_max_interval = REPORT_MAX_INTERVAL_S,
+            .delta.u16 = 100,   /* report on >=1 %RH change */
+        },
+    };
+    esp_zb_zcl_update_reporting_info(&rep_hum);
+}
+
+/* ---------------------------------------------------------------------------
+ * Incoming attribute writes (On/Off commands + custom config)
+ * ------------------------------------------------------------------------- */
+static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
+{
+    ESP_RETURN_ON_FALSE(msg, ESP_FAIL, TAG, "empty set-attr msg");
+    ESP_RETURN_ON_FALSE(msg->info.status == ESP_ZB_ZCL_STATUS_SUCCESS, ESP_ERR_INVALID_ARG, TAG,
+                        "set-attr bad status %d", msg->info.status);
+
+    const uint8_t  ep      = msg->info.dst_endpoint;
+    const uint16_t cluster = msg->info.cluster;
+    const uint16_t attr    = msg->attribute.id;
+    void          *val     = msg->attribute.data.value;
+
+    status_led_blue_flash();
+
+    /* ---- On/Off writes (EP10 pump, EP11 auto, EP12 mode) ---- */
+    if (cluster == ESP_ZB_ZCL_CLUSTER_ID_ON_OFF && attr == ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID) {
+        bool on = val ? *(bool *)val : false;
+        switch (ep) {
+        case EP_PUMP:
+            pump_set(on);
+            break;
+        case EP_AUTOWATER:
+            scheduler_set_enabled(on);
+            g_settings.auto_enabled = on;
+            pump_settings_save_field();
+            break;
+        case EP_MODE: {
+            pump_mode_t m = on ? PUMP_MODE_TRANSISTOR : PUMP_MODE_RELAY;
+            pump_set_mode(m);
+            moisture_on_mode_change(m);
+            g_settings.mode = m;
+            pump_settings_save_field();
+            break;
+        }
+        default: break;
+        }
+        return ESP_OK;
+    }
+
+#if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER
+    /* ---- custom config cluster 0xFC00 writes (all on EP10) ---- */
+    if (cluster == PUMP_CFG_CLUSTER_ID && ep == EP_PUMP) {
+        switch (attr) {
+        case ATTR_MAX_RUNTIME_S:
+            g_settings.max_runtime_s = *(uint16_t *)val; pump_set_max_runtime_s(g_settings.max_runtime_s); break;
+        case ATTR_MIN_OFF_TIME_S:
+            g_settings.min_off_time_s = *(uint16_t *)val; pump_set_min_off_time_s(g_settings.min_off_time_s); break;
+        case ATTR_DRY_THRESHOLD:
+            g_settings.dry_threshold_pct = *(uint8_t *)val;
+            scheduler_set_thresholds(g_settings.dry_threshold_pct, g_settings.wet_threshold_pct); break;
+        case ATTR_WET_THRESHOLD:
+            g_settings.wet_threshold_pct = *(uint8_t *)val;
+            scheduler_set_thresholds(g_settings.dry_threshold_pct, g_settings.wet_threshold_pct); break;
+        case ATTR_AUTO_INTERVAL_S:
+            g_settings.auto_interval_s = *(uint32_t *)val; scheduler_set_interval_s(g_settings.auto_interval_s); break;
+        case ATTR_AUTO_DURATION_S:
+            g_settings.auto_duration_s = *(uint16_t *)val; scheduler_set_duration_s(g_settings.auto_duration_s); break;
+        case ATTR_MOIST_RAW_AIR:
+            g_settings.moist_raw_air = *(uint16_t *)val;
+            moisture_set_calibration(g_settings.moist_raw_air, g_settings.moist_raw_water); break;
+        case ATTR_MOIST_RAW_WATER:
+            g_settings.moist_raw_water = *(uint16_t *)val;
+            moisture_set_calibration(g_settings.moist_raw_air, g_settings.moist_raw_water); break;
+        default:
+            return ESP_OK;   /* unknown / read-only attr */
+        }
+        pump_settings_save_field();
+        ESP_LOGI(TAG, "config attr 0x%04x updated", attr);
+        return ESP_OK;
+    }
+#endif /* CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER */
+
+    return ESP_OK;
+}
+
+#if CONFIG_PUMP_ENABLE_OTA
+/* OTA image handling — adapted from esp_zigbee_ota/ota_client. VERIFY field names. */
+static const esp_partition_t *s_ota_part = NULL;
+static esp_ota_handle_t       s_ota_handle = 0;
+
+static esp_err_t on_ota_value(const esp_zb_zcl_ota_upgrade_value_message_t *msg)
+{
+    ESP_RETURN_ON_FALSE(msg, ESP_FAIL, TAG, "empty ota msg");
+    if (msg->info.status != ESP_ZB_ZCL_STATUS_SUCCESS) {
+        ESP_LOGW(TAG, "OTA msg status %d — ignoring", msg->info.status);
+        return ESP_OK;
+    }
+    switch (msg->upgrade_status) {
+    case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_START:
+        s_ota_part = esp_ota_get_next_update_partition(NULL);
+        ESP_RETURN_ON_FALSE(s_ota_part, ESP_FAIL, TAG, "no OTA partition");
+        ESP_RETURN_ON_ERROR(esp_ota_begin(s_ota_part, OTA_WITH_SEQUENTIAL_WRITES, &s_ota_handle), TAG, "ota_begin");
+        ESP_LOGI(TAG, "OTA start");
+        break;
+    case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_RECEIVE:
+        if (msg->payload_size && msg->payload) {
+            ESP_RETURN_ON_ERROR(esp_ota_write(s_ota_handle, msg->payload, msg->payload_size), TAG, "ota_write");
+        }
+        break;
+    case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_APPLY:
+        ESP_LOGI(TAG, "OTA apply");
+        break;
+    case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_FINISH:
+        ESP_RETURN_ON_ERROR(esp_ota_end(s_ota_handle), TAG, "ota_end");
+        ESP_RETURN_ON_ERROR(esp_ota_set_boot_partition(s_ota_part), TAG, "set_boot");
+        ESP_LOGW(TAG, "OTA finished — rebooting into new image");
+        esp_restart();
+        break;
+    default:
+        break;
+    }
+    return ESP_OK;
+}
+#endif /* CONFIG_PUMP_ENABLE_OTA */
+
+static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id, const void *message)
+{
+    switch (callback_id) {
+    case ESP_ZB_CORE_SET_ATTR_VALUE_CB_ID:
+        return on_set_attr((const esp_zb_zcl_set_attr_value_message_t *)message);
+#if CONFIG_PUMP_ENABLE_OTA
+    case ESP_ZB_CORE_OTA_UPGRADE_VALUE_CB_ID:
+        return on_ota_value((const esp_zb_zcl_ota_upgrade_value_message_t *)message);
+#endif
+    default:
+        ESP_LOGD(TAG, "unhandled zb action 0x%x", callback_id);
+        return ESP_OK;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Commissioning signal handler (adapted from HA_on_off_light, CC0-1.0)
+ * ------------------------------------------------------------------------- */
+static void bdb_start_top_level_commissioning_cb(uint8_t mode_mask)
+{
+    ESP_ERROR_CHECK(esp_zb_bdb_start_top_level_commissioning(mode_mask));
+}
+
+void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
+{
+    uint32_t *p_sg_p = signal_struct->p_app_signal;
+    esp_err_t err_status = signal_struct->esp_err_status;
+    esp_zb_app_signal_type_t sig_type = *p_sg_p;
+
+    switch (sig_type) {
+    case ESP_ZB_ZDO_SIGNAL_SKIP_STARTUP:
+        ESP_LOGI(TAG, "stack initialized, starting commissioning");
+        esp_zb_bdb_start_top_level_commissioning(ESP_ZB_BDB_MODE_INITIALIZATION);
+        break;
+
+    case ESP_ZB_BDB_SIGNAL_DEVICE_FIRST_START:
+    case ESP_ZB_BDB_SIGNAL_DEVICE_REBOOT:
+        if (err_status == ESP_OK) {
+            if (esp_zb_bdb_is_factory_new()) {
+                ESP_LOGI(TAG, "not joined — steering to a network");
+                status_led_set(LED_STATE_JOINING);
+                esp_zb_bdb_start_top_level_commissioning(ESP_ZB_BDB_MODE_NETWORK_STEERING);
+            } else {
+                ESP_LOGI(TAG, "rejoined existing network (PAN 0x%04hx)", esp_zb_get_pan_id());
+                s_stack_started = true;
+                status_led_set(pump_is_on() ? LED_STATE_PUMPING : LED_STATE_JOINED_IDLE);
+                zigbee_report_pump(pump_is_on(), pump_status_flags());
+            }
+        } else {
+            ESP_LOGW(TAG, "stack start failed (%s), retrying", esp_err_to_name(err_status));
+            esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_start_top_level_commissioning_cb,
+                                   ESP_ZB_BDB_MODE_INITIALIZATION, 1000);
+        }
+        break;
+
+    case ESP_ZB_BDB_SIGNAL_STEERING:
+        if (err_status == ESP_OK) {
+            ESP_LOGI(TAG, "joined network (PAN 0x%04hx, ch %d)", esp_zb_get_pan_id(), esp_zb_get_current_channel());
+            s_stack_started = true;
+            configure_reporting();
+            status_led_set(LED_STATE_JOINED_IDLE);
+            zigbee_report_pump(pump_is_on(), pump_status_flags());
+        } else {
+            ESP_LOGW(TAG, "steering failed (%s), retrying in 1s", esp_err_to_name(err_status));
+            esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_start_top_level_commissioning_cb,
+                                   ESP_ZB_BDB_MODE_NETWORK_STEERING, 1000);
+        }
+        break;
+
+    default:
+        ESP_LOGD(TAG, "zdo signal 0x%x, status %s", sig_type, esp_err_to_name(err_status));
+        break;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Zigbee main task
+ * ------------------------------------------------------------------------- */
+static void esp_zb_task(void *arg)
+{
+#if defined(CONFIG_ZB_ZCZR)
+    esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZR_CONFIG();     /* mains-powered Router */
+#else
+    esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();    /* sleepy End Device */
+#endif
+    esp_zb_init(&zb_nwk_cfg);
+
+    esp_zb_ep_list_t *ep_list = build_endpoints();
+    esp_zb_device_register(ep_list);
+    esp_zb_core_action_handler_register(zb_action_handler);
+    esp_zb_set_primary_network_channel_set(ESP_ZB_PRIMARY_CHANNEL_MASK);
+
+    ESP_ERROR_CHECK(esp_zb_start(false));
+    esp_zb_stack_main_loop();
+}
+
+/* ---------------------------------------------------------------------------
+ * Public API
+ * ------------------------------------------------------------------------- */
+esp_err_t zigbee_device_start(void)
+{
+    esp_zb_platform_config_t config = {
+        .radio_config = ESP_ZB_DEFAULT_RADIO_CONFIG(),
+        .host_config  = ESP_ZB_DEFAULT_HOST_CONFIG(),
+    };
+    ESP_RETURN_ON_ERROR(esp_zb_platform_config(&config), TAG, "platform config");
+    xTaskCreate(esp_zb_task, "zb_main", 8192, NULL, 5, NULL);
+    return ESP_OK;
+}
+
+void zigbee_report_pump(bool on, uint8_t flags)
+{
+    if (!s_stack_started) return;
+    uint8_t v = on ? 1 : 0;
+    esp_zb_lock_acquire(portMAX_DELAY);
+    esp_zb_zcl_set_attribute_val(EP_PUMP, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, &v, false);
+#if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_STATUS_FLAGS, &flags, false);
+#endif
+    esp_zb_lock_release();
+}
+
+void zigbee_report_auto(bool enabled)
+{
+    if (!s_stack_started) return;
+    uint8_t v = enabled ? 1 : 0;
+    esp_zb_lock_acquire(portMAX_DELAY);
+    esp_zb_zcl_set_attribute_val(EP_AUTOWATER, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, &v, false);
+    esp_zb_lock_release();
+}
+
+void zigbee_report_mode(bool transistor)
+{
+    if (!s_stack_started) return;
+    uint8_t v = transistor ? 1 : 0;
+    esp_zb_lock_acquire(portMAX_DELAY);
+    esp_zb_zcl_set_attribute_val(EP_MODE, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, &v, false);
+    esp_zb_lock_release();
+}
+
+void zigbee_report_moisture(int percent)
+{
+    if (!s_stack_started || percent < 0) return;
+    uint16_t v = (uint16_t)(percent * 100);   /* 0x0405 MeasuredValue is centi-%RH */
+    esp_zb_lock_acquire(portMAX_DELAY);
+    esp_zb_zcl_set_attribute_val(EP_SOIL, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 0x0000 /* MeasuredValue */, &v, false);
+    esp_zb_lock_release();
+}
+
+void zigbee_factory_reset(void)
+{
+    ESP_LOGW(TAG, "factory reset: leaving network + erasing zb storage");
+    status_led_set(LED_STATE_CONFIG);
+    esp_zb_factory_reset();   /* leaves network, erases zb_storage, and reboots */
+}

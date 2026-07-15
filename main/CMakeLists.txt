@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "pump_control.c"
+        "moisture.c"
+        "scheduler.c"
+        "status_led.c"
+        "button.c"
+        "nvs_store.c"
+        "zigbee_device.c"
+    INCLUDE_DIRS "."
+)

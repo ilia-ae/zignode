@@ -1,0 +1,7 @@
+# Managed component dependencies (pulled by idf.py at build time).
+# Pin the CLASSIC esp_zb_* API line (1.6.x) — do NOT jump to 2.0.x (new ezb_* API).
+dependencies:
+  idf: ">=5.3"
+  espressif/esp-zigbee-lib: "~1.6.7"
+  espressif/esp-zboss-lib: "~1.6.7"
+  espressif/led_strip: "^3.0.0"

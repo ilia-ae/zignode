@@ -1,0 +1,33 @@
+menu "Plant Pump (M5NanoH2)"
+
+    config PUMP_ENABLE_MOISTURE
+        bool "Enable soil-moisture sensor (ADC on the free Grove pin)"
+        default y
+        help
+            Reads a capacitive/resistive soil sensor on the Grove pin that the
+            active pump mode does not drive. Disable if both actuators are wired
+            (no free Grove pin) or no sensor is installed.
+
+    config PUMP_ENABLE_SCHEDULER
+        bool "Enable interval-based auto-watering"
+        default y
+        help
+            When on, periodically waters based on moisture thresholds. Time-of-day
+            scheduling is delegated to Home Assistant.
+
+    config PUMP_ENABLE_ZB_CONFIG_CLUSTER
+        bool "Expose the custom config cluster (0xFC00) over Zigbee"
+        default y
+        help
+            Adds a manufacturer-specific cluster on the pump endpoint so max-runtime,
+            thresholds, calibration and interval are writable from HA/Z2M (needs the
+            external converter in docs/zigbee2mqtt/). If off, tune via NVS defaults only.
+
+    config PUMP_ENABLE_OTA
+        bool "Enable Zigbee OTA firmware update (client)"
+        default y
+        help
+            Adds the ZCL OTA Upgrade cluster (client) to the pump endpoint. Requires
+            the dual-slot partition table (ota_0/ota_1) and a Zigbee OTA image server.
+
+endmenu

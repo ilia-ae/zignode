@@ -1,0 +1,76 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Ilia Arestov -->
+
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Fixed — post-implementation adversarial review (2026-07-15)
+- **Deadlock:** the pump state callback was fired while holding the control mutex,
+  inverting lock order against the Zigbee stack lock — could wedge with the pump ON.
+  Callbacks are now always fired outside the lock.
+- **Build:** set `CONFIG_ESPTOOLPY_FLASHSIZE_4MB` — the dual-OTA table overflows the
+  H2 default 2 MB and failed the build.
+- **Build:** added the per-application `ESP_ZB_ZR_CONFIG()/ESP_ZB_ZED_CONFIG()/…`
+  macros (these are defined by each Espressif example, not shipped by the library).
+- `zb_storage` partition subtype corrected `nvs → fat` (matches upstream tables).
+- **OTA:** self-confirm the image (`esp_ota_mark_app_valid_cancel_rollback`) so a
+  rollback-enabled OTA/serial image isn't reverted on the next reboot; gate the OTA
+  value handler on `info.status == SUCCESS`.
+- `pump_run_for()` on an already-running pump now re-arms the max-runtime watchdog;
+  a failed watchdog-arm now fails safe (drives the pump OFF).
+- Misc: guard the `0xFC00` cluster behind `CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER`,
+  persist the button's auto-water toggle, add an NVS write mutex, remove dead Kconfig
+  options, `#include "esp_system.h"`.
+
+## [0.1.0] - 2026-07-15
+
+Initial firmware for the M5Stack M5NanoH2 (ESP32-H2), built with ESP-IDF v5.4 and
+the classic `esp_zb_*` API (`esp-zigbee-lib` 1.6.x).
+
+> **Status:** not yet compiled or flashed — pending on-device verification. Version-
+> sensitive spots in the `esp_zb` API are tagged `VERIFY` in-source for the first
+> build/review pass.
+
+### Added
+- **Two pump actuator modes** with a single safety-owning `pump_set()` choke-point:
+  active-LOW relay channel (Grove G2 / GPIO2) and active-HIGH transistor/MOSFET
+  channel (Grove G1 / GPIO1), mutually exclusive with safe park levels and a
+  boot-safe OFF latched before the radio comes up (DESIGN §2).
+- **Safety watchdog set:** one-shot `max_runtime_s` cutoff (default 300 s, hard ceiling
+  3600 s), `min_off_time_s` cooldown, dry-run gate, Task Watchdog (TWDT), and a
+  `PUMP_FLAG_*` status-flags bitmask surfaced over Zigbee.
+- **Zigbee Router (ZCZR) device** with four endpoints — EP10 Pump (On/Off + config +
+  OTA client), EP11 Auto-water, EP12 Mode, EP13 Soil (Relative Humidity 0x0405) —
+  registered as one `esp_zb_ep_list_t`.
+- **Custom configuration cluster `0xFC00`** on EP10 — a plain (non-manufacturer-
+  specific) custom cluster — attributes 0x0000–0x0008 (runtime/cooldown, dry/wet
+  thresholds, auto interval & duration, moisture calibration points, and a read-only
+  status-flags attribute), persisted to NVS. (`0x131B` is used only for the OTA image.)
+- **Soil-moisture sensing** via ADC oneshot on whichever Grove pin the active pump mode
+  does not drive, with air/water calibration → 0–100 %, mode-change re-point, and
+  fail-safe fault handling.
+- **Interval auto-watering scheduler** gated by moisture hysteresis (dry/wet thresholds)
+  and all pump safety; wall-clock scheduling is delegated to Home Assistant.
+- **On-board button (GPIO9):** short-press toggles the pump, double-press toggles
+  auto-water, long-press (>3 s) triggers factory reset.
+- **Status LEDs:** WS2812 RGB pixel (power-enable GPIO10 driven HIGH first, data
+  GPIO11) with a per-state color machine (boot / joining / idle / pumping / auto-wait /
+  blocked / error / identify / config), plus a blue LED (GPIO4) activity blink on each
+  Zigbee command.
+- **Zigbee OTA firmware updates** (OTA Upgrade client on EP10) with a dual
+  `ota_0`/`ota_1` partition layout.
+- **NVS persistence** of `pump_settings_t` with defaults and factory-reset erase.
+- **Integration assets:** Zigbee2MQTT external converter (`docs/zigbee2mqtt/`) and a
+  Home Assistant blueprint (`docs/home-assistant/`), both authored under this repo's
+  MIT license.
+- Project docs: `docs/DESIGN.md` (firmware contract), `docs/REUSE.md` (reuse map),
+  `docs/BUILD.md`, and compliance files (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`).
+
+[Unreleased]: https://github.com/ilia-ae/m5nanoh2-plant-pump/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/ilia-ae/m5nanoh2-plant-pump/releases/tag/v0.1.0

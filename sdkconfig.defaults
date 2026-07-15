@@ -1,0 +1,33 @@
+# ---- Target ----
+CONFIG_IDF_TARGET="esp32h2"
+
+# ---- Flash size: 4 MB (H2 defaults to 2 MB, which the dual-OTA table overflows) ----
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+
+# ---- Partition table (custom: OTA slots + zb_storage/zb_fct) ----
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# ---- Zigbee (classic esp_zb_* API, esp-zigbee-lib 1.6.x) ----
+CONFIG_ZB_ENABLED=y
+# Role: Coordinator/Router build so we can run as a mains-powered ROUTER (ZR).
+# To build a sleepy End Device instead, set CONFIG_ZB_ZED=y (and remove ZCZR).
+CONFIG_ZB_ZCZR=y
+CONFIG_ZB_RADIO_NATIVE=y
+
+# ---- Console over native USB-Serial-JTAG (no UART bridge on this board) ----
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# ---- Watchdogs ----
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+CONFIG_ESP_INT_WDT=y
+
+# ---- FreeRTOS / misc ----
+CONFIG_FREERTOS_HZ=1000
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# ---- Bootloader: app rollback so a bad OTA image reverts ----
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

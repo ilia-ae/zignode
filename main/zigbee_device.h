@@ -1,0 +1,48 @@
+/*
+ * zigbee_device.h — Zigbee stack, endpoints/clusters, action handler, reporting, OTA.
+ * Classic esp_zb_* API (esp-zigbee-lib 1.6.x). Role = Router (ZCZR) by default.
+ * See docs/DESIGN.md §3 for the endpoint/cluster contract.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Ilia Arestov
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+/* ---- Endpoints ---- */
+#define EP_PUMP        10   /* On/Off Output: main pump                         */
+#define EP_AUTOWATER   11   /* On/Off Output: enable interval/moisture auto-water */
+#define EP_MODE        12   /* On/Off Output: OFF=relay(G2), ON=transistor(G1)  */
+#define EP_SOIL        13   /* Relative Humidity Measurement: soil moisture %   */
+
+/* ---- Custom config cluster (on EP_PUMP) — a PLAIN custom cluster, NOT manufacturer-
+ * specific: attributes carry no manufacturer code, so the Z2M converter must omit it too.
+ * PUMP_MANUF_CODE is used ONLY as the OTA image manufacturer id, never for this cluster. ---- */
+#define PUMP_CFG_CLUSTER_ID   0xFC00
+#define PUMP_MANUF_CODE       0x131B   /* OTA image manufacturer id only */
+
+#define ATTR_MAX_RUNTIME_S    0x0000  /* u16 */
+#define ATTR_MIN_OFF_TIME_S   0x0001  /* u16 */
+#define ATTR_DRY_THRESHOLD    0x0002  /* u8  */
+#define ATTR_WET_THRESHOLD    0x0003  /* u8  */
+#define ATTR_AUTO_INTERVAL_S  0x0004  /* u32 */
+#define ATTR_AUTO_DURATION_S  0x0005  /* u16 */
+#define ATTR_MOIST_RAW_AIR    0x0006  /* u16 */
+#define ATTR_MOIST_RAW_WATER  0x0007  /* u16 */
+#define ATTR_STATUS_FLAGS     0x0008  /* u8, read-only */
+
+/* Start the Zigbee task (creates endpoints, registers handlers, starts the stack). */
+esp_err_t zigbee_device_start(void);
+
+/* Push attribute updates so HA/Z2M reflect device-initiated changes
+ * (button press, auto-water, max-runtime cutoff, moisture reading). */
+void zigbee_report_pump(bool on, uint8_t flags);
+void zigbee_report_auto(bool enabled);
+void zigbee_report_mode(bool transistor);
+void zigbee_report_moisture(int percent);
+
+/* Leave the Zigbee network, erase zb_storage, and reboot (button long-press / reset). */
+void zigbee_factory_reset(void);

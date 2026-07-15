@@ -1,0 +1,139 @@
+<!--
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 Ilia Arestov
+-->
+# M5NanoH2 Plant Pump — Zigbee endpoint / cluster map & integration
+
+Companion to `docs/DESIGN.md` §3. This document describes the device from the
+**coordinator's** point of view (Zigbee2MQTT / ZHA): what endpoints and clusters
+it exposes, the custom-cluster attribute table, how to pair it, and how to install
+the Zigbee2MQTT external converter. The authoritative firmware is `main/zigbee_device.c`
+(classic `esp_zb_*` API, esp-zigbee-lib 1.6.x); everything here is verified against it.
+
+Role: **Router (ZCZR)**, mains-powered, native 802.15.4. Basic-cluster identity
+(stamped on EP10): manufacturer name **`ilia-ae`**, model id **`M5NanoH2.PlantPump`**.
+
+## 1. Endpoint / cluster map
+
+| EP | Name | HA device id | Server clusters | Meaning |
+|----|------|--------------|-----------------|---------|
+| **10** | `pump` | On/Off Output (0x0009) | Basic 0x0000, Identify 0x0003, On/Off 0x0006, **0xFC00 config (custom)**, OTA Upgrade 0x0019 *(client role, optional)* | Main pump on/off. |
+| **11** | `auto` | On/Off Output (0x0009) | Identify 0x0003, On/Off 0x0006 | ON = enable interval/moisture auto-watering. |
+| **12** | `mode` | On/Off Output (0x0009) | Identify 0x0003, On/Off 0x0006 | OFF = relay (G2), ON = transistor (G1). |
+| **13** | `soil` | Generic sensor (0x0307) | Basic 0x0000, Identify 0x0003, Relative Humidity Measurement **0x0405** | Soil moisture 0–100 %, reported as humidity %. |
+
+Notes:
+- Only EP10 and EP13 carry a **Basic** cluster; EP11/EP12 are bare On/Off endpoints
+  (the coordinator identifies the device from EP10's Basic cluster).
+- EP10 is built from the ESP on/off-light cluster template, so it also carries
+  **Groups (0x0004)** and **Scenes (0x0005)** server clusters; they are unused by
+  this firmware and can be ignored.
+- **OTA Upgrade (0x0019, client role)** on EP10 is compiled in only when
+  `CONFIG_PUMP_ENABLE_OTA` is set. Images are pushed by an OTA server / ZHA / Z2M.
+- Soil % is transported as **Relative Humidity** because the ZCL has no dedicated soil
+  cluster; the firmware sends `soil% × 100` (centi-%RH), i.e. 42 % → MeasuredValue 4200.
+  The Z2M `humidity()` extend divides by 100, so it lands back as 42 % with no override.
+
+## 2. Custom config cluster `0xFC00`
+
+**`0xFC00` is a plain (non-manufacturer-specific) custom cluster.** The firmware declares
+its attributes with `esp_zb_custom_cluster_add_custom_attr()` and does **not** wrap them in
+manufacturer framing — so reads and writes are ordinary ZCL, with **no manufacturer code**.
+
+> Heads-up: `docs/DESIGN.md` §3 and the `PUMP_MANUF_CODE 0x131B` define in
+> `zigbee_device.h` describe `0xFC00` as manufacturer-specific. That is stale — the shipped
+> firmware exposes it as a plain cluster. `0x131B` survives only as the **OTA** manufacturer
+> id. The Zigbee2MQTT converter therefore carries **no** `manufacturerCode` / `mfrOpts`.
+
+All attributes live on **EP10**. Read/write unless noted.
+
+| Attr ID | ZCL type | Access | Z2M entity | Meaning |
+|---------|----------|--------|------------|---------|
+| 0x0000 | uint16 (0x21) | R/W | `max_runtime_s` | Max pump runtime, safety cap (clamped ≤ 3600 s in firmware) |
+| 0x0001 | uint16 (0x21) | R/W | `min_off_time_s` | Min off/cooldown between runs |
+| 0x0002 | uint8 (0x20)  | R/W | `dry_threshold_pct` | Start auto-water below this soil % |
+| 0x0003 | uint8 (0x20)  | R/W | `wet_threshold_pct` | Stop auto-water above this soil % |
+| 0x0004 | uint32 (0x23) | R/W | `auto_interval_s` | Interval between auto-water cycles |
+| 0x0005 | uint16 (0x21) | R/W | `auto_duration_s` | Auto-water pulse duration |
+| 0x0006 | uint16 (0x21) | R/W | `moist_raw_air` | Dry (air) ADC calibration point |
+| 0x0007 | uint16 (0x21) | R/W | `moist_raw_water` | Wet (water) ADC calibration point |
+| 0x0008 | uint8 (0x20)  | **R/O** | `status_flags` | Pump status flags bitmask (diagnostic; see `pump_control.h` `PUMP_FLAG_*`) |
+
+Writing a config attribute updates the live setting **and** persists it to NVS. `0x0008`
+is a read-only diagnostic mirror of the pump's `PUMP_FLAG_*` bitmask
+(maxrun-tripped / cooldown / dry-run-block / …).
+
+## 3. Entities exposed (via the Z2M converter)
+
+- `state_pump`, `state_auto`, `state_mode` — three switches (multiEndpoint On/Off).
+- `humidity` — soil moisture %, from EP13.
+- Config numbers: `max_runtime_s`, `min_off_time_s`, `dry_threshold_pct`,
+  `wet_threshold_pct`, `auto_interval_s`, `auto_duration_s` (category *config*);
+  `moist_raw_air`, `moist_raw_water` (category *diagnostic*).
+- `status_flags` — read-only diagnostic number.
+- `identify`.
+
+## 4. Pairing
+
+1. **Enable permit-join** on the coordinator:
+   - Zigbee2MQTT: Web UI → *Permit join* (or set `permit_join: true` briefly), or
+     via MQTT `zigbee2mqtt/bridge/request/permit_join` `{"time": 254}`.
+   - ZHA: *Settings → Devices & Services → ZHA → Add device*.
+2. **Power the device.** On first boot it has no network and auto-starts network
+   steering — the WS2812 blinks blue (joining). On success it goes dim green
+   (joined-idle). If it does not join within ~1 min, power-cycle while permit-join
+   is still open.
+3. **Interview.** Let the coordinator finish the interview so all four endpoints and
+   the custom cluster are discovered. For Z2M, the external converter (§5) must be
+   installed **before** the interview for the config entities to appear.
+
+### Re-pair after firmware endpoint/cluster changes
+
+The coordinator caches the device's endpoint/cluster layout from the first interview.
+If a firmware update **changes endpoints, clusters, or custom-cluster attributes**
+(anything in §1–§2), the cache goes stale and entities will be missing or wrong. In
+that case you must **delete and re-pair**:
+
+1. Remove the device from the coordinator:
+   - Z2M: device page → *Remove* (or *Force remove*).
+   - ZHA: device page → *Delete*.
+2. Factory-reset the firmware so it forgets the old network: **long-press the button
+   (> 3 s)** — this triggers `esp_zb_factory_reset()` (leaves the network, erases
+   `zb_storage`, reboots). The LED turns magenta (config) during the reset.
+3. Re-enable permit-join and pair again (§4 steps 1–3).
+
+A plain re-interview (without delete) is enough only for cosmetic converter changes,
+not for endpoint/cluster/attribute changes.
+
+## 5. Installing the Zigbee2MQTT external converter
+
+The converter lives at **`docs/zigbee2mqtt/m5nanoh2-plant-pump.js`** in this repo.
+
+1. Copy it into the Z2M data folder: `<z2m-data>/external_converters/m5nanoh2-plant-pump.js`
+   (`external_converters/` is a sibling of `configuration.yaml`; create it if missing).
+   **Zigbee2MQTT ≥ 2.0 auto-loads** every `.js` in that folder — no `configuration.yaml`
+   entry is required. (On older 1.x you would list it under `external_converters:`.)
+2. **Restart Zigbee2MQTT.** Check the log for `Loaded external converter` and no parse errors.
+3. If the device was **already paired before** the converter was added, either trigger
+   *Reconfigure* on the device page, or delete and re-pair (§4) so the entities appear.
+
+Version note: written for **Zigbee2MQTT ≥ 2.0** using `zigbee-herdsman-converters`
+`modernExtend` (CommonJS `require` / `module.exports`). It has no `manufacturerCode`
+anywhere, matching the plain `0xFC00` firmware cluster.
+
+## 6. ZHA note
+
+ZHA works too, with caveats:
+
+- The **three On/Off switches** (EP10/11/12) and the **soil humidity sensor** (EP13,
+  Relative Humidity 0x0405) are standard ZCL and appear automatically as `switch.*` and
+  `sensor.*` entities. Because they are multi-endpoint, ZHA suffixes them per endpoint.
+- The **custom `0xFC00` config cluster is not exposed as entities by default.** ZHA needs a
+  **zigpy quirk** (custom `zhaquirks` device handler) that maps the `0xFC00` attributes
+  (§2) onto `Number`/`Sensor` entities. Until such a quirk exists you can still read/write
+  the raw attributes from the ZHA developer UI: device page → *Manage clusters* →
+  *Manufacturer specific / 0xFC00* → *Attributes* (read/write by attribute id, using the
+  types in §2). No manufacturer code is needed since the cluster is plain.
+- Zigbee2MQTT is the recommended path for this device because the external converter
+  ships the full entity set out of the box; ZHA is functional but the config cluster is
+  raw-attribute-only without a quirk.

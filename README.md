@@ -1,0 +1,163 @@
+<!--
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 Ilia Arestov
+-->
+
+# M5NanoH2 Plant Pump
+
+**Zigbee-controlled plant watering pump firmware for the M5Stack NanoH2 (ESP32-H2).**
+Drive a DC pump (MOSFET) or a mains pump (opto-relay), auto-water on a moisture-gated
+interval, and control everything from Home Assistant / Zigbee2MQTT — no Wi-Fi, no cloud.
+
+Built with ESP-IDF v5.4 and the classic `esp-zigbee-lib` 1.6.x (`esp_zb_*`) API. The
+firmware is safety-first: the pump is parked OFF before the radios even start, every ON
+is bounded by a hard max-runtime watchdog, and a firmware hang resets the pads back to a
+safe state.
+
+## Hardware
+
+Board: **M5Stack NanoH2 Dev Kit** · SoC **ESP32-H2FH4S** (RISC-V, 96 MHz, 4 MB flash,
+320 KB SRAM). Radios: **BLE 5 + IEEE 802.15.4** (Zigbee 3.0 / Thread / Matter-over-Thread).
+**No Wi-Fi.** Programming and console are over the SoC's **native USB-Serial-JTAG** (no UART
+bridge). Pin map verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`.
+
+| Silkscreen | GPIO | Role in this firmware |
+|-----------|------|-----------------------|
+| **G1** (Grove white)  | GPIO1  | **Transistor/MOSFET gate — active-HIGH** (HIGH = pump ON). Moisture ADC (ADC1_CH0) when in relay mode. |
+| **G2** (Grove yellow) | GPIO2  | **Relay `IN` — active-LOW** (LOW = pump ON). Moisture ADC (ADC1_CH1) when in transistor mode. |
+| 5V / GND (Grove)      | —      | Sensor / relay-module power + ground. |
+| G3  | GPIO3  | On-board **IR LED** (NEC, optional feature). |
+| G4  | GPIO4  | On-board **blue LED** (active-HIGH) — per-command activity blink. |
+| G9  | GPIO9  | **BOOT / user button** (active-LOW, external pull-up). |
+| G10 | GPIO10 | **WS2812 power-enable** — drive HIGH to power the RGB pixel. |
+| G11 | GPIO11 | **WS2812 data** (single RGB pixel). |
+
+> G2 = GPIO2 (MTMS) is a strapping pin, but it is only sampled at reset; using it as a
+> runtime relay output is fine. The external resistors below keep it safe through the
+> power-on-reset window.
+
+## Features
+
+- **Two pump-drive modes, selectable over Zigbee** — DC via a logic-level N-MOSFET on G1
+  (active-HIGH), or AC/mains via an opto-isolated relay on G2 (active-LOW). Exactly one
+  actuator is ever driven; the other pin is parked at its safe level.
+- **Native Zigbee** to **Home Assistant** and **Zigbee2MQTT** — Router (ZCZR) role, four
+  endpoints: Pump (EP10), Auto-water (EP11), Mode (EP12), Soil moisture (EP13), plus a
+  manufacturer config cluster `0xFC00` exposed as HA numbers.
+- **Interval auto-watering with moisture gating** — runs on a configurable interval, starts
+  below `dry_threshold_pct`, stops above `wet_threshold_pct` (hysteresis). Time-of-day
+  schedules are delegated to Home Assistant (the board has no RTC).
+- **Capacitive soil-moisture sensing** on the free Grove pin, with air/water calibration and
+  a fail-safe dry-run gate (sensor fault ⇒ treated as "unsafe, do not run").
+- **Max-runtime safety watchdog** — every ON arms a one-shot timer (default 300 s, hard
+  ceiling 3600 s); on expiry the pump is force-stopped regardless of connectivity. Plus a
+  min-off cooldown to protect the motor and relay contacts.
+- **Local control** — button (short = toggle pump, double = toggle auto-water, long ≥3 s =
+  factory reset / network leave) and a WS2812 status LED with per-state colors.
+- **Zigbee OTA** — dual-slot (`ota_0`/`ota_1`) over-the-air firmware updates.
+
+### The 2-pin moisture constraint
+
+The Grove port only exposes **G1 and G2** as user signals, and the two pump modes consume
+both. So the moisture sensor uses whichever Grove pin the **active** mode does *not* drive:
+in relay mode the pump is on G2 and moisture is read on **G1 (ADC1_CH0)**; in transistor
+mode the pump is on G1 and moisture is read on **G2 (ADC1_CH1)**. If both actuators are
+physically wired, disable the moisture sensor — it has nowhere to attach. Do not hot-swap
+`mode` at runtime with a sensor connected to the pin the new mode will drive; the firmware
+re-points the ADC and disables the sensor rather than collide with the pump pin.
+
+## Quick start
+
+ESP-IDF **v5.4**, target **esp32h2**:
+
+```sh
+idf.py set-target esp32h2
+idf.py build
+idf.py -p <PORT> flash monitor
+```
+
+The managed Zigbee/LED components (`esp-zigbee-lib` ~1.6.7, `esp-zboss-lib` ~1.6.7,
+`led_strip` ^3.0.0) are pulled automatically at build time. If the board doesn't enumerate
+for flashing, hold the button (GPIO9) while plugging in USB to enter download mode.
+
+Full build/flash/OTA details: **[docs/BUILD.md](docs/BUILD.md)**.
+
+## Pairing / Home Assistant
+
+Put a Zigbee coordinator into join mode, then trigger commissioning on the device (fresh
+flash auto-joins; otherwise long-press the button to factory-reset and re-join). The four
+endpoints surface as switches and a humidity sensor; the `0xFC00` config attributes
+(`max_runtime_s`, thresholds, calibration, etc.) surface as numbers.
+
+- **Zigbee2MQTT:** drop in the external converter at **`docs/zigbee2mqtt/m5nanoh2-plant-pump.js`**.
+- **Home Assistant:** entity map and the auto-water blueprint live under **`docs/home-assistant/`**.
+- Endpoint / cluster / attribute reference and the pairing walkthrough: **[docs/ZIGBEE.md](docs/ZIGBEE.md)**.
+
+## Safety
+
+**Read this before wiring a real pump.**
+
+- **Mains through the relay path only.** Switch AC/mains loads exclusively with an
+  **opto-isolated relay board** on G2 (drive `IN` from 3V3, power the coil from 5V). Never
+  switch mains with a bare MOSFET. DC pumps (5/12/24 V) go on the transistor path.
+- **Boot-safe OFF is enforced, but external resistors are mandatory.** Add a **10 kΩ pull-up
+  from G2 → 3V3** (relay reads de-energized during the reset Hi-Z window) and, for the
+  transistor path, a **100 Ω gate series resistor + 10 kΩ gate pull-down (G1 → GND)** so the
+  FET is OFF at boot. Without these, the pump can twitch on during reset.
+- **Flyback diode** across any DC pump/motor (cathode to +V). Use a true logic-level N-MOSFET
+  (AO3400 / SI2302 / IRLML0030).
+- **The firmware defends you in software too:** pump parked OFF before radios init, a single
+  `pump_set()` choke-point, a hard max-runtime cutoff, min-off cooldown, a dry-run gate, and
+  a Task Watchdog that resets the MCU (returning the pads to Hi-Z) on a hang. None of this
+  replaces the resistors and the flyback diode.
+
+See **[docs/DESIGN.md](docs/DESIGN.md)** §1–2 for the full wiring and control-invariant spec.
+
+## Repo layout
+
+```
+m5nanoh2-plant-pump/
+├── CMakeLists.txt              project cmake (project m5nanoh2_plant_pump)
+├── partitions.csv             dual-OTA (ota_0/ota_1) + zb_storage/zb_fct layout
+├── sdkconfig.defaults         target esp32h2, Zigbee ZCZR defaults
+├── main/
+│   ├── app_main.c             boot-safe init order, wire callbacks, start subsystems
+│   ├── board_pins.h           NanoH2 GPIO/ADC map (this board only)
+│   ├── app_config.h           compile-time first-boot defaults
+│   ├── pump_control.[ch]      pump_set() choke-point: mode, max-runtime, min-off, dry-run
+│   ├── moisture.[ch]          ADC oneshot on the free Grove pin, calibration, %
+│   ├── scheduler.[ch]         interval auto-water gated by moisture + pump safety
+│   ├── status_led.[ch]        WS2812 state colors + blue-LED activity blink
+│   ├── button.[ch]            GPIO9: toggle / auto-water / factory-reset
+│   ├── nvs_store.[ch]         persist pump_settings_t; factory reset
+│   ├── zigbee_device.[ch]     stack init, EP10–13, action handler, reporting, OTA
+│   ├── idf_component.yml       pinned managed components (esp-zigbee-lib 1.6.x, led_strip)
+│   └── Kconfig.projbuild
+└── docs/
+    ├── DESIGN.md              single source of truth (hardware + firmware contract)
+    ├── REUSE.md               reuse map: what we copy vs. clean-room reimplement
+    ├── BUILD.md               build / flash / OTA
+    ├── ZIGBEE.md              endpoints, clusters, pairing
+    ├── zigbee2mqtt/           Z2M external converter
+    └── home-assistant/        entity map + auto-water blueprint
+```
+
+## Reuse & licensing
+
+This firmware is built on **permissively licensed Espressif examples** (esp-zigbee-sdk and
+esp-idf peripheral examples — mostly CC0-1.0 / Unlicense, ADC and managed components
+Apache-2.0), version-matched to the pinned `esp-zigbee-lib` 1.6.x. Board pin *facts* are
+ported from M5Stack's MIT-licensed docs. The domain architecture (multi-endpoint model,
+safety watchdog, moisture control loop) is **clean-room reimplemented**: GPL-3.0 and
+unlicensed community projects were consulted as **design references only, never copied** —
+copying them would force this firmware to their license.
+
+Every file copied verbatim keeps its original upstream `SPDX-License-Identifier` header.
+Apache-2.0 origins are listed in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**. The
+full copy-vs-write decision table is in **[docs/REUSE.md](docs/REUSE.md)**.
+
+## License
+
+**MIT** © 2026 Ilia Arestov. See **[LICENSE](LICENSE)**. Third-party components pulled at
+build time (Espressif ESP-IDF, esp-zigbee-sdk / esp-zboss-lib) remain under their own
+licenses; see [COPYRIGHT](COPYRIGHT) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this firmware or its design, please cite it."
+title: "M5NanoH2 Plant Pump — a Zigbee plant-watering pump controller"
+abstract: >-
+  ESP-IDF firmware for the M5Stack M5NanoH2 (ESP32-H2) that drives a water pump
+  for plant irrigation through two selectable actuator paths (an active-low relay
+  channel and an active-high transistor/MOSFET channel), exposes on/off,
+  watering mode, schedule, soil-moisture and safety controls over Zigbee (Home
+  Assistant / Zigbee2MQTT), and supports a soil-moisture-driven auto-watering
+  loop, a hard max-runtime safety cutoff, on-board button and RGB status, and
+  OTA firmware updates.
+type: software
+authors:
+  - family-names: Arestov
+    given-names: Ilia
+    email: razqqm@gmail.com
+date-released: 2026-07-15
+license: MIT
+repository-code: "https://github.com/ilia-ae/m5nanoh2-plant-pump"
+keywords:
+  - esp32-h2
+  - zigbee
+  - home-assistant
+  - irrigation
+  - firmware
+  - esp-idf
