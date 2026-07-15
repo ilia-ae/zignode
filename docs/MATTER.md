@@ -165,12 +165,13 @@ esp_matter::start(on_matter_event);                // brings up Thread + Matter
 
 For a **soil-moisture** readout, add a second endpoint from esp-matter's
 `humidity_sensor` (or a temperature/flow sensor) device type — the direct analog of
-our Zigbee EP13 (Relative Humidity). Auto-water/mode could be extra On/Off
-endpoints, exactly as EP11/EP12 are in the Zigbee build; or fold them into the Pump
-Config cluster's OperationMode. Keep endpoint count modest — H2 RAM is tight.
+our Zigbee EP13 (Relative Humidity). Auto-water could be an extra On/Off endpoint
+(exactly as EP11 is in the Zigbee build), and the pump-drive mode a config attribute
+(as our `0x0009 pump_mode` is) or the Pump Config cluster's OperationMode. Keep endpoint
+count modest — H2 RAM is tight.
 
-The custom Zigbee config cluster **`0xFC00`** (attrs 0x0000–0x0008: max-runtime,
-thresholds, calibration, status flags) has no verbatim Matter equivalent. Two
+The custom Zigbee config cluster **`0xFC00`** (attrs 0x0000–0x000A: max-runtime,
+thresholds, calibration, status flags, pump mode, IR NEC) has no verbatim Matter equivalent. Two
 options: (a) map what fits onto the standard **Pump Configuration and Control**
 attributes (operation mode / running status), and keep the rest as
 manufacturer-specific attributes — but note phone apps ignore custom clusters; or
