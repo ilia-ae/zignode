@@ -96,9 +96,9 @@ const definition = {
         cfgNum('auto_duration_s', 0x0005, D.UINT16, 'Auto-water pulse duration',
             {unit: 's', valueMin: 0, valueMax: 3600}),
         cfgNum('moist_raw_air', 0x0006, D.UINT16, 'Dry (air) ADC calibration point',
-            {entityCategory: 'diagnostic'}),
+            {entityCategory: 'config', valueMin: 0, valueMax: 4095}),
         cfgNum('moist_raw_water', 0x0007, D.UINT16, 'Wet (water) ADC calibration point',
-            {entityCategory: 'diagnostic'}),
+            {entityCategory: 'config', valueMin: 0, valueMax: 4095}),
 
         // ---- read-only status flags bitmask (EP10, attr 0x0008)
         m.numeric({
@@ -142,7 +142,7 @@ const definition = {
             description: 'Event-log cursor: write index i (0 = oldest) to select an event',
             access: 'ALL',              // read + write
             endpointNames: ['pump'],
-            entityCategory: 'diagnostic',
+            entityCategory: 'config',   // settable -> must be config, not diagnostic (Z2M 2.x rule)
             valueMin: 0,
             valueMax: 1024,
         }),
