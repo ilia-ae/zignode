@@ -509,6 +509,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
             } else {
                 ESP_LOGI(TAG, "rejoined existing network (PAN 0x%04hx)", esp_zb_get_pan_id());
                 s_stack_started = true;
+                configure_reporting();   /* re-apply reporting cadence on every boot/rejoin */
                 status_led_set(pump_is_on() ? LED_STATE_PUMPING : LED_STATE_JOINED_IDLE);
                 zigbee_report_pump(pump_is_on(), pump_status_flags());
             }

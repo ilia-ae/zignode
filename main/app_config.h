@@ -39,4 +39,6 @@
 
 /* ---- Zigbee reporting ---- */
 #define REPORT_MIN_INTERVAL_S        1
-#define REPORT_MAX_INTERVAL_S        60      /* heartbeat report cadence for moisture/state    */
+#define REPORT_MAX_INTERVAL_S        15      /* heartbeat report cadence for moisture/state.
+                                              * Mains router (never sleeps) -> frequent reports
+                                              * are free; lower this further if you want. */

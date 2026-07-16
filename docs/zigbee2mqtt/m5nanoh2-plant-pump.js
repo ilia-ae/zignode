@@ -150,6 +150,18 @@ const plantPumpConfig = {
                 await ep.read(CLUSTER, ids);
             } catch (e) { /* best-effort; entities still work on demand */ }
         },
+        // Report cadence. This device is a mains ROUTER (never sleeps), so a fast heartbeat is
+        // free. Z2M's own configureReporting overrides any firmware interval, so we set it here
+        // (also tunable without reflashing). max 15 s heartbeat + report on change. onOff on
+        // EP10 (pump) + EP11 (auto); soil humidity on EP13.
+        async (device) => {
+            const rep = (attribute, reportableChange) => ([{
+                attribute, minimumReportInterval: 1, maximumReportInterval: 15, reportableChange,
+            }]);
+            try { await device.getEndpoint(10).configureReporting('genOnOff', rep('onOff', 0)); } catch (e) { /* link */ }
+            try { await device.getEndpoint(11).configureReporting('genOnOff', rep('onOff', 0)); } catch (e) { /* link */ }
+            try { await device.getEndpoint(13).configureReporting('msRelativeHumidity', rep('measuredValue', 10)); } catch (e) { /* link */ }
+        },
     ],
 };
 
