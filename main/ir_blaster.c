@@ -34,7 +34,11 @@ static const char *TAG = "ir_blaster";
 #define IR_RESOLUTION_HZ    1000000    /* 1 MHz -> 1 RMT tick == 1 microsecond */
 #define IR_CARRIER_HZ       38000      /* NEC sub-carrier                       */
 #define IR_CARRIER_DUTY     0.33f      /* ~1/3 duty                             */
-#define IR_MEM_BLOCK_SYMS   64         /* RMT symbols per mem block (ESP32-H2)  */
+#define IR_MEM_BLOCK_SYMS   48         /* ESP32-H2 RMT = 48 words/channel. Must be <=48 so the
+                                          RGB pixel (also RMT TX) and IR each fit in ONE of the
+                                          chip's only 2 TX channels; 64 forced a 2nd block and
+                                          left IR with "no free tx channels". NEC streams, so 48
+                                          is plenty. */
 #define IR_TX_QUEUE_DEPTH   4
 #define IR_RAW_MAX_DURS     512        /* cap ir_send_raw input                 */
 #define IR_RMT_MAX_TICKS    0x7FFF     /* 15-bit RMT duration field             */

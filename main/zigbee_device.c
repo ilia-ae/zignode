@@ -121,6 +121,13 @@ static const char *TAG = "zb";
 
 static bool s_stack_started = false;
 
+#if CONFIG_ZB_DEBUG_MODE
+/* Runtime ZBOSS trace router (only present in the debug stack lib). Level 4, subsystems
+ * MAC|NWK|ZDO (0x4C) — enough to see beacon/scan results and the ZDO commissioning
+ * "Can't find PAN to join to!" line that explains a steering ESP_FAIL. */
+extern void zb_esp_trace_config(uint32_t trace_level, uint32_t trace_mask);
+#endif
+
 /* ---------------------------------------------------------------------------
  * Endpoint / cluster construction
  * ------------------------------------------------------------------------- */
@@ -539,6 +546,11 @@ static void esp_zb_task(void *arg)
 #endif
     esp_zb_init(&zb_nwk_cfg);
 
+#if CONFIG_ZB_DEBUG_MODE
+    zb_esp_trace_config(4, 0x0000004CU);   /* MAC|NWK|ZDO — join diagnostics */
+    ESP_LOGW(TAG, "ZBOSS trace ON (level 4, mask 0x4C) — DEBUG build");
+#endif
+
     esp_zb_ep_list_t *ep_list = build_endpoints();
     esp_zb_device_register(ep_list);
     esp_zb_core_action_handler_register(zb_action_handler);
@@ -553,6 +565,13 @@ static void esp_zb_task(void *arg)
      * coordinator's beacon below the default LQI 32 and steering loops on ESP_FAIL with
      * the coordinator seeing nothing (esp-zigbee-sdk #363). */
     esp_zb_secur_network_min_join_lqi_set((uint8_t)CONFIG_PUMP_ZB_MIN_JOIN_LQI);
+
+    /* Lengthen the active scan (default BDB duration 3). ZBOSS traces showed the scan
+     * returning MAC_NO_BEACON / network_count 0 on a congested channel 11 (Wi-Fi overlap
+     * + a large mesh) even right next to the coordinator — the beacon request loses CCA or
+     * the reply is lost in the noise. A longer dwell per channel gives the beacon exchange
+     * more attempts to land. Duration 5 ~= 0.5 s on our single pinned channel. */
+    esp_zb_bdb_set_scan_duration(5);
 
     ESP_LOGI(TAG, "join config: primary/secondary channel mask 0x%08" PRIx32 ", min-join-LQI %d",
              (uint32_t)PUMP_CHANNEL_MASK, esp_zb_secur_network_min_join_lqi_get());

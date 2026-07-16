@@ -169,7 +169,9 @@ esp_err_t status_led_init(void)
     led_strip_rmt_config_t rmt_cfg = {
         .clk_src           = RMT_CLK_SRC_DEFAULT,
         .resolution_hz     = RGB_RMT_RESOLUTION_HZ,
-        .mem_block_symbols = 64,
+        .mem_block_symbols = 48,   /* ESP32-H2 RMT = 48 words/channel; 64 would grab a 2nd
+                                      block (2 of only 2 TX channels), starving the IR TX.
+                                      A single WS2812 pixel needs 24 symbols — 48 is ample. */
         .flags             = { .with_dma = false },
     };
     err = led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &s_strip);
