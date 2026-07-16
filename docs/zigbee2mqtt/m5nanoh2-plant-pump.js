@@ -66,23 +66,29 @@ const byProp = Object.fromEntries(ATTRS.map((a) => [a.prop, a]));
 const byId = Object.fromEntries(ATTRS.map((a) => [String(a.id), a]));
 
 // ---- fromZigbee: decode the plain 0xFC00 cluster by numeric ids ----
-const fzPumpConfig = {
-    cluster: CLUSTER,                       // numeric id -> matches the unresolved-cluster emit
-    type: ['readResponse', 'attributeReport'],
-    convert: (model, msg) => {
-        if (!msg.endpoint || msg.endpoint.ID !== PUMP_EP) return;
-        const data = msg.data || {};
-        const result = {};
-        for (const key of Object.keys(data)) {
-            if (byId[key]) result[byId[key].prop] = data[key];
-        }
-        if (data[String(PUMP_MODE_ID)] !== undefined) {
-            const v = data[String(PUMP_MODE_ID)];
+// The firmware sends plain (non-manufacturer) frames for 0xFC00, and this converter does NOT
+// register the cluster name (deviceAddCustomCluster is unreliable — Z2M #22425). So herdsman
+// leaves the cluster unresolved and emits msg.cluster as the ID rendered as a STRING ("64512").
+// We register the same convert() under BOTH the numeric and the string cluster key so the
+// fromZigbee filter (c.cluster === msg.cluster, a strict compare) matches regardless of form.
+const convertPumpConfig = (model, msg) => {
+    if (!msg.endpoint || msg.endpoint.ID !== PUMP_EP) return;
+    const data = msg.data || {};
+    const result = {};
+    for (const [k, v] of Object.entries(data)) {
+        const id = Number(k);
+        if (!Number.isFinite(id)) continue;
+        if (id === PUMP_MODE_ID) {
             result.pump_mode = PUMP_MODE_REVERSE[v] !== undefined ? PUMP_MODE_REVERSE[v] : v;
+            continue;
         }
-        return result;
-    },
+        const a = byId[String(id)];
+        if (a) result[a.prop] = v;
+    }
+    return result;
 };
+const fzPumpConfig = {cluster: CLUSTER, type: ['readResponse', 'attributeReport'], convert: convertPumpConfig};
+const fzPumpConfigStr = {cluster: String(CLUSTER), type: ['readResponse', 'attributeReport'], convert: convertPumpConfig};
 
 // ---- toZigbee: write/read the plain 0xFC00 cluster by numeric ids ----
 const writableKeys = ATTRS.filter((a) => a.access === 'ALL' || a.access === 'SET').map((a) => a.prop);
@@ -131,7 +137,7 @@ configExposes.push(
 // ---- the plain-custom-cluster part as a self-contained modernExtend ----
 const plantPumpConfig = {
     isModernExtend: true,
-    fromZigbee: [fzPumpConfig],
+    fromZigbee: [fzPumpConfig, fzPumpConfigStr],
     toZigbee: [tzPumpConfig],
     exposes: configExposes,
     configure: [
