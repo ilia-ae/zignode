@@ -9,7 +9,8 @@ Copyright (c) 2026 Ilia Arestov
 Drive a DC pump (MOSFET) or a mains pump (opto-relay), auto-water on a moisture-gated
 interval, and control everything from Home Assistant / Zigbee2MQTT — no Wi-Fi, no cloud.
 
-Built with ESP-IDF v5.4 and the classic `esp-zigbee-lib` 1.6.x (`esp_zb_*`) API. The
+Built with ESP-IDF v5.4.1+ (v5.4.4; **≥5.4.1 is required** for the H2 v1.2/ECO5 silicon —
+see docs/BUILD.md) and the classic `esp-zigbee-lib` 1.6.x (`esp_zb_*`) API. The
 firmware is safety-first: the pump is parked OFF before the radios even start, every ON
 is bounded by a hard max-runtime watchdog, and a firmware hang resets the pads back to a
 safe state.
@@ -82,7 +83,7 @@ than collide with the pump pin.
 
 ## Quick start
 
-ESP-IDF **v5.4**, target **esp32h2**:
+ESP-IDF **v5.4.1+** (v5.4.4), target **esp32h2**:
 
 ```sh
 idf.py set-target esp32h2

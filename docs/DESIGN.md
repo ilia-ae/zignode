@@ -179,6 +179,6 @@ config=magenta. Blue on-board LED = brief activity flash on each Zigbee command.
 
 ## 6. Build / flash (see docs/BUILD.md)
 
-esp-idf **v5.4**, target **esp32h2**. `idf.py set-target esp32h2 build`.
+esp-idf **v5.4.1+** (v5.4.4; ≥5.4.1 required for H2 v1.2/ECO5), target **esp32h2**. `idf.py set-target esp32h2 build`.
 Flash over USB-Serial-JTAG: `idf.py -p <port> flash monitor` (hold button/GPIO9
 while plugging in for download mode if needed). OTA via Zigbee (dual `ota_0/ota_1`).

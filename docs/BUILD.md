@@ -5,23 +5,31 @@ Copyright (c) 2026 Ilia Arestov
 
 # M5NanoH2 Plant Pump — Build & Flash
 
-ESP-IDF **v5.4**, target **esp32h2** (RISC-V). Classic `esp_zb_*` Zigbee API
-(`esp-zigbee-lib` 1.6.x). Console + flashing go over the board's **native
-USB-Serial-JTAG** — there is no UART bridge chip on the NanoH2.
+ESP-IDF **v5.4.1 or newer** (built/tested on **v5.4.4**; v5.3.3+ or v5.5+ also work),
+target **esp32h2** (RISC-V). Classic `esp_zb_*` Zigbee API (`esp-zigbee-lib` 1.6.x).
+Console + flashing go over the board's **native USB-Serial-JTAG** — there is no UART
+bridge chip on the NanoH2.
+
+> **Do NOT use ESP-IDF v5.4.0 (or any pre-v5.4.1 5.4.x).** The NanoH2 ships with
+> ESP32-H2 chip **revision v1.2 (ECO5)**, and v5.4.0 has no v1.2 support: it refuses to
+> flash, and if forced to boot via `CONFIG_ESP32H2_REV100_DEVELOPMENT` the 802.15.4
+> **receiver is left uncalibrated and deaf** — the device transmits but hears no beacons
+> on any channel and can never join a Zigbee network. v5.4.1 added native v1.2 RF/PHY
+> bring-up (libphy 324,5). See Espressif advisory **AR2025-002**.
 
 ---
 
 ## 1. Prerequisites — get the esp32h2 (RISC-V) toolchain
 
-You need ESP-IDF **v5.4** *and* the RISC-V (`riscv32-esp-elf`) toolchain that the
-H2 uses. A stock IDF checkout only installs toolchains for the targets you asked
-for — **this machine currently has only the `esp32s3` (Xtensa) target installed**,
-so the RISC-V toolchain is missing and you must run `install.sh esp32h2` before
-anything will build.
+You need ESP-IDF **v5.4.1+** (v5.4.4 recommended) *and* the RISC-V (`riscv32-esp-elf`)
+toolchain that the H2 uses. A stock IDF checkout only installs toolchains for the targets
+you asked for, so if the RISC-V toolchain is missing you must run `install.sh esp32h2`
+before anything will build. (Switching an existing IDF checkout to a new tag also requires
+re-running `install.sh` for the new tool versions, then `idf.py fullclean` in the project.)
 
 ```bash
-# Clone ESP-IDF v5.4 (skip if you already have it — just check the branch/tag)
-git clone -b v5.4 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf
+# Clone ESP-IDF v5.4.4 (>= v5.4.1 is required for the H2 v1.2/ECO5 silicon)
+git clone -b v5.4.4 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf
 cd ~/esp/esp-idf
 
 # Install the esp32h2 toolchain (this is the step that is missing locally).
@@ -44,7 +52,8 @@ alias get_idf='. $HOME/esp/esp-idf/export.sh'
 get_idf
 ```
 
-After `get_idf`, `idf.py --version` should report `v5.4` and `idf.py` is on `$PATH`.
+After `get_idf`, `idf.py --version` should report `v5.4.4` (or your ≥v5.4.1 tag) and
+`idf.py` is on `$PATH`.
 
 ---
 
@@ -62,7 +71,7 @@ idf.py build
 custom `partitions.csv`, the classic Zigbee stack `CONFIG_ZB_ZCZR=y`, native-radio,
 USB-Serial-JTAG console, watchdogs, and app-rollback). It also pulls the managed
 components declared in `main/idf_component.yml` (`esp-zigbee-lib`/`esp-zboss-lib`
-`~1.6.7` and `led_strip ^3.0.0`) into `managed_components/`.
+`~1.6.0` — resolves 1.6.8 — and `led_strip ^2.5.0`) into `managed_components/`.
 
 > Re-run `idf.py set-target esp32h2` only if you nuke `sdkconfig`. For normal edits
 > use `menuconfig` (below) — `set-target` resets your config back to the defaults.
@@ -71,12 +80,13 @@ components declared in `main/idf_component.yml` (`esp-zigbee-lib`/`esp-zboss-lib
 
 ## 3. Flash & monitor over native USB-Serial-JTAG
 
-> **Chip revision (ESP32-H2 v1.x / ECO5):** `sdkconfig.defaults` sets
-> `CONFIG_ESP32H2_REV100_DEVELOPMENT=y` so the image accepts **v1.x** silicon (this
-> dev-kit reports **v1.2**). Without it, `idf.py flash` fails with *"requires chip revision
-> in range [v0.0 - v0.99]"*, and if force-flashed the bootloader refuses the app at
-> runtime (*"No bootable app partitions"* → reboot loop, board stays dark). It is already
-> enabled in this repo — do not remove it for v1.x boards.
+> **Chip revision (ESP32-H2 v1.2 / ECO5):** this dev-kit reports **v1.2**. Just use
+> **ESP-IDF ≥ v5.4.1** (see the top of this doc) — it supports v1.2 natively (default rev
+> range min v0.0 / max v1.99), so the image flashes and boots with **no special config**.
+> Do **NOT** add `CONFIG_ESP32H2_REV100_DEVELOPMENT`: on v5.4.0 that Preview flag only
+> relaxes the boot-revision gate, it does **not** bring up the v1.2 radio — the result is a
+> board that boots but whose 802.15.4 receiver is deaf (never joins). If you are stuck on
+> v5.4.0 the answer is to upgrade IDF, not to set the flag.
 
 Plug the NanoH2 into USB. On **macOS** it enumerates as `/dev/cu.usbmodem*`
 (on Linux `/dev/ttyACM*`). Then:
