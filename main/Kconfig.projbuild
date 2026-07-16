@@ -69,4 +69,18 @@ menu "Plant Pump (M5NanoH2)"
             pinning the coordinator's channel makes the join fast and deterministic.
             0 = scan all channels.
 
+    config PUMP_ZB_MIN_JOIN_LQI
+        int "Minimum parent LQI to accept when joining (0 = accept any)"
+        default 0
+        range 0 255
+        help
+            The ZBOSS stack silently rejects any candidate parent whose beacon LQI is
+            below this value and then NEVER sends an association request, so the
+            coordinator sees nothing and steering loops with ESP_FAIL ("Can't find PAN
+            to join to!"). The library DEFAULT is 32, which an ESP32-H2 can fail to meet
+            even right next to the coordinator (point-blank RX desense lowers the
+            measured LQI). 0 disables the check so the device joins the best parent it
+            hears regardless of link quality — the robust choice for a fixed mains
+            device. See esp-zigbee-sdk issue #363.
+
 endmenu

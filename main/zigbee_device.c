@@ -22,6 +22,7 @@
 #include "event_log.h"
 
 #include <string.h>
+#include <inttypes.h>
 #include "sdkconfig.h"
 #include "esp_log.h"
 #include "esp_check.h"
@@ -31,6 +32,7 @@
 #include "freertos/task.h"
 
 #include "esp_zigbee_core.h"
+#include "esp_zigbee_secur.h"          /* esp_zb_secur_network_min_join_lqi_set() */
 #include "ha/esp_zigbee_ha_standard.h"
 
 #if CONFIG_PUMP_ENABLE_OTA
@@ -106,6 +108,15 @@ static const char *TAG = "zb";
 #define PUMP_CHANNEL_MASK  (1UL << (CONFIG_PUMP_ZB_PRIMARY_CHANNEL))
 #else
 #define PUMP_CHANNEL_MASK  ESP_ZB_PRIMARY_CHANNEL_MASK
+#endif
+
+/* Minimum parent LQI accepted when joining. The ZBOSS default (32) makes an ESP32-H2
+ * silently reject the coordinator's beacon and loop forever on "steering failed
+ * (ESP_FAIL)" without ever emitting an association request — so the coordinator sees
+ * nothing. 0 = accept the best parent heard regardless of link quality. See Kconfig
+ * PUMP_ZB_MIN_JOIN_LQI and esp-zigbee-sdk #363. */
+#ifndef CONFIG_PUMP_ZB_MIN_JOIN_LQI
+#define CONFIG_PUMP_ZB_MIN_JOIN_LQI  0
 #endif
 
 static bool s_stack_started = false;
@@ -531,7 +542,20 @@ static void esp_zb_task(void *arg)
     esp_zb_ep_list_t *ep_list = build_endpoints();
     esp_zb_device_register(ep_list);
     esp_zb_core_action_handler_register(zb_action_handler);
+
+    /* Pin the join scan to our channel. Mirror the mask into the SECONDARY set too, so a
+     * failed primary scan does NOT silently fall back to ALL_CHANNELS and join some other
+     * coordinator on a different channel. */
     esp_zb_set_primary_network_channel_set(PUMP_CHANNEL_MASK);
+    esp_zb_set_secondary_network_channel_set(PUMP_CHANNEL_MASK);
+
+    /* Accept a parent regardless of link quality. Without this the stack rejects the
+     * coordinator's beacon below the default LQI 32 and steering loops on ESP_FAIL with
+     * the coordinator seeing nothing (esp-zigbee-sdk #363). */
+    esp_zb_secur_network_min_join_lqi_set((uint8_t)CONFIG_PUMP_ZB_MIN_JOIN_LQI);
+
+    ESP_LOGI(TAG, "join config: primary/secondary channel mask 0x%08" PRIx32 ", min-join-LQI %d",
+             (uint32_t)PUMP_CHANNEL_MASK, esp_zb_secur_network_min_join_lqi_get());
 
     ESP_ERROR_CHECK(esp_zb_start(false));
     esp_zb_stack_main_loop();
