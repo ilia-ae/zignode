@@ -45,6 +45,9 @@ static const char *TAG = "zb";
 /* Basic-cluster identity — MUST match the Z2M converter's zigbeeModel/vendor. */
 #define ZB_MANUF_NAME  "\x07" "ilia-ae"              /* len 7  */
 #define ZB_MODEL_NAME  "\x12" "M5NanoH2.PlantPump"    /* len 18 */
+/* swBuildId (Basic 0x4000) = Home Assistant / Z2M "Firmware version". ZCL char string:
+ * first byte is the length. Bump this on each release. */
+#define ZB_SW_BUILD_ID "\x05" "1.0.0"                 /* len 5  */
 
 #define HA_ON_OFF_OUTPUT_DEVICE_ID  ESP_ZB_HA_ON_OFF_OUTPUT_DEVICE_ID
 #define HUMIDITY_SENSOR_DEVICE_ID   0x0307            /* generic sensor device id (Z2M binds by cluster) */
@@ -207,6 +210,8 @@ static esp_zb_cluster_list_t *create_pump_ep(void)
     if (basic) {
         esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, (void *)ZB_MANUF_NAME);
         esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, (void *)ZB_MODEL_NAME);
+        /* swBuildId -> Z2M/HA "Firmware version" (was "Unknown" without it). */
+        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID, (void *)ZB_SW_BUILD_ID);
     }
 
 #if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER

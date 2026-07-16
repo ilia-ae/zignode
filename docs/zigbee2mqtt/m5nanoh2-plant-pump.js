@@ -5,40 +5,147 @@
 //
 // INSTALL (Zigbee2MQTT >= 2.0):
 //   1. Copy this file to  <z2m-data>/external_converters/m5nanoh2-plant-pump.js
-//      (external_converters/ is a sibling of configuration.yaml; create it if missing).
-//      Z2M >= 2.0 auto-loads every .js in that folder — no configuration.yaml entry needed.
-//   2. Restart Zigbee2MQTT.
-//   3. Pair the device (see docs/ZIGBEE.md). If it was already paired BEFORE the converter
-//      was installed, remove it and re-pair, or trigger "Reconfigure" so the entities appear.
+//   2. Restart Zigbee2MQTT, then pair (or Reconfigure) the device.
 //
 // Matches the firmware in main/zigbee_device.c EXACTLY:
 //   - Basic identity: manufacturerName "ilia-ae", modelId "M5NanoH2.PlantPump".
-//   - Endpoints: pump=10, auto=11, soil=13 (multiEndpoint). Pump mode is the
-//     0xFC00 attr 0x0009 (relay/transistor/both), not an endpoint.
-//   - Custom config cluster 0xFC00 is a PLAIN custom cluster: the firmware declares its
-//     attributes with esp_zb_custom_cluster_add_custom_attr() (no manufacturer framing).
-//     Therefore there is NO manufacturerCode anywhere here — reads/writes are plain ZCL.
-//   - Soil moisture is reported on EP13 as Relative Humidity Measurement (0x0405); the
-//     firmware sends soil% x100 (centi-%RH), which is exactly what humidity() expects
-//     (default /100 scaling), so no scale override is needed.
+//   - Endpoints: pump=10, auto=11, soil=13 (multiEndpoint).
+//   - Standard clusters (genOnOff on EP10/EP11, Relative Humidity on EP13, Identify) are
+//     handled by modernExtend — they decode fine.
+//   - The custom config cluster 0xFC00 (on EP10) is a PLAIN custom cluster: the firmware
+//     declares its attributes with esp_zb_custom_cluster_add_custom_attr() and emits plain
+//     (non-manufacturer) ZCL frames. So this converter matches it by NUMERIC cluster id
+//     (0xFC00) and NUMERIC attribute id — NOT by a registered cluster name.
+//
+// WHY numeric-id matching instead of m.deviceAddCustomCluster():
+//   deviceAddCustomCluster only attaches the cluster *name* to device.customClusters on the
+//   Z2M "start"/reconfigure events and never persists it (Z2M #22425). When the device's
+//   readResponses/reports arrive with the cluster unattached, zigbee-herdsman falls back to a
+//   synthetic unnamed cluster, so data comes keyed by numeric attribute ids and the cluster
+//   logs as `undefined` — reads never decode and configure throws "has no input cluster".
+//   Matching the raw numeric ids (the SmartHomeScene DIY pattern) sidesteps that entirely and
+//   needs no firmware change. See docs/TROUBLESHOOTING.md.
 
 const m = require('zigbee-herdsman-converters/lib/modernExtend');
-const {Zcl} = require('zigbee-herdsman');
+const exposes = require('zigbee-herdsman-converters/lib/exposes');
+const e = exposes.presets;
+const ea = exposes.access;
 
-const D = Zcl.DataType; // UINT8 = 0x20, UINT16 = 0x21, UINT32 = 0x23
+const PUMP_EP = 10;
+const CLUSTER = 0xFC00;                 // referenced by NUMBER, never by name
 
-// Helper: a read/write config number living on EP10 in the plain custom 0xFC00 cluster.
-// No zigbeeCommandOptions/manufacturerCode — the firmware cluster is non-manufacturer-specific.
-const cfgNum = (name, attrId, type, description, extra = {}) => m.numeric({
-    name,
-    cluster: 'plantPumpConfig',
-    attribute: {ID: attrId, type},
-    description,
-    access: 'ALL',              // read + write
-    endpointNames: ['pump'],    // 0xFC00 lives on EP10 only
-    entityCategory: 'config',
-    ...extra,
+// ZCL data types (must match the firmware attribute declarations)
+const T = {U8: 0x20, U16: 0x21, U32: 0x23};
+
+// The plain config attributes on EP10 / cluster 0xFC00. `pump_mode` (0x0009) is an enum and
+// is handled separately below. Access: ALL = read+write, STATE_GET = read-only (diagnostic),
+// SET = write-only (command-style).
+const ATTRS = [
+    {prop: 'max_runtime_s',    id: 0x0000, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 1, max: 3600, desc: 'Max pump runtime (safety cap)'},
+    {prop: 'min_off_time_s',   id: 0x0001, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 0, max: 3600, desc: 'Min off/cooldown between runs'},
+    {prop: 'dry_threshold_pct',id: 0x0002, type: T.U8,  access: 'ALL', cat: 'config', unit: '%', min: 0, max: 100,  desc: 'Start auto-water below this soil %'},
+    {prop: 'wet_threshold_pct',id: 0x0003, type: T.U8,  access: 'ALL', cat: 'config', unit: '%', min: 0, max: 100,  desc: 'Stop auto-water above this soil %'},
+    {prop: 'auto_interval_s',  id: 0x0004, type: T.U32, access: 'ALL', cat: 'config', unit: 's', min: 0, max: 604800, desc: 'Interval between auto-water cycles'},
+    {prop: 'auto_duration_s',  id: 0x0005, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 0, max: 3600, desc: 'Auto-water pulse duration'},
+    {prop: 'moist_raw_air',    id: 0x0006, type: T.U16, access: 'ALL', cat: 'config', min: 0, max: 4095, desc: 'Dry (air) ADC calibration point'},
+    {prop: 'moist_raw_water',  id: 0x0007, type: T.U16, access: 'ALL', cat: 'config', min: 0, max: 4095, desc: 'Wet (water) ADC calibration point'},
+    {prop: 'status_flags',     id: 0x0008, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Pump status flags bitmask (maxrun/cooldown/dryrun/...)'},
+    {prop: 'ir_nec',           id: 0x000A, type: T.U32, access: 'SET', cat: 'config', min: 0, max: 4294967295, desc: 'Transmit an IR NEC frame: write (address << 16) | command'},
+    {prop: 'evtlog_count',     id: 0x000B, type: T.U16, access: 'STATE_GET', cat: 'diagnostic', desc: 'Number of events stored in the persistent event ring'},
+    {prop: 'evtlog_select',    id: 0x000C, type: T.U16, access: 'ALL', cat: 'config', min: 0, max: 1024, desc: 'Event-log cursor: write index i (0 = oldest) to select an event'},
+    {prop: 'evtlog_entry',     id: 0x000D, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', desc: 'Packed selected event = (type << 24) | (boot << 16) | arg'},
+    {prop: 'evtlog_time',      id: 0x000E, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', desc: 'Uptime (s) of the selected event'},
+];
+
+const PUMP_MODE_ID = 0x0009;
+const PUMP_MODE_LOOKUP = {relay: 0, transistor: 1, both: 2};
+const PUMP_MODE_REVERSE = {0: 'relay', 1: 'transistor', 2: 'both'};
+
+const byProp = Object.fromEntries(ATTRS.map((a) => [a.prop, a]));
+// Attribute-id keys arrive as strings on the herdsman `data` object; index by String(id).
+const byId = Object.fromEntries(ATTRS.map((a) => [String(a.id), a]));
+
+// ---- fromZigbee: decode the plain 0xFC00 cluster by numeric ids ----
+const fzPumpConfig = {
+    cluster: CLUSTER,                       // numeric id -> matches the unresolved-cluster emit
+    type: ['readResponse', 'attributeReport'],
+    convert: (model, msg) => {
+        if (!msg.endpoint || msg.endpoint.ID !== PUMP_EP) return;
+        const data = msg.data || {};
+        const result = {};
+        for (const key of Object.keys(data)) {
+            if (byId[key]) result[byId[key].prop] = data[key];
+        }
+        if (data[String(PUMP_MODE_ID)] !== undefined) {
+            const v = data[String(PUMP_MODE_ID)];
+            result.pump_mode = PUMP_MODE_REVERSE[v] !== undefined ? PUMP_MODE_REVERSE[v] : v;
+        }
+        return result;
+    },
+};
+
+// ---- toZigbee: write/read the plain 0xFC00 cluster by numeric ids ----
+const writableKeys = ATTRS.filter((a) => a.access === 'ALL' || a.access === 'SET').map((a) => a.prop);
+const readableKeys = ATTRS.filter((a) => a.access === 'ALL' || a.access === 'STATE_GET').map((a) => a.prop);
+
+const tzPumpConfig = {
+    key: [...new Set([...writableKeys, ...readableKeys, 'pump_mode'])],
+    convertSet: async (entity, key, value, meta) => {
+        const ep = meta.device.getEndpoint(PUMP_EP);
+        if (key === 'pump_mode') {
+            const v = PUMP_MODE_LOOKUP[value];
+            if (v === undefined) throw new Error(`pump_mode must be one of ${Object.keys(PUMP_MODE_LOOKUP)}`);
+            await ep.write(CLUSTER, {[PUMP_MODE_ID]: {value: v, type: T.U8}});
+            return {state: {pump_mode: value}};
+        }
+        const a = byProp[key];
+        if (!a || (a.access !== 'ALL' && a.access !== 'SET')) return; // read-only -> nothing to write
+        const num = Number(value);
+        await ep.write(CLUSTER, {[a.id]: {value: num, type: a.type}});
+        // ir_nec is a transient command; don't echo a stale value back to state
+        return a.prop === 'ir_nec' ? {state: {}} : {state: {[key]: num}};
+    },
+    convertGet: async (entity, key, meta) => {
+        const ep = meta.device.getEndpoint(PUMP_EP);
+        if (key === 'pump_mode') { await ep.read(CLUSTER, [PUMP_MODE_ID]); return; }
+        const a = byProp[key];
+        if (a && a.access !== 'SET') await ep.read(CLUSTER, [a.id]);
+    },
+};
+
+// ---- exposes for the 0xFC00 entities ----
+const configExposes = ATTRS.map((a) => {
+    let x = e.numeric(a.prop, ea[a.access]).withDescription(a.desc);
+    if (a.unit !== undefined) x = x.withUnit(a.unit);
+    if (a.min !== undefined) x = x.withValueMin(a.min);
+    if (a.max !== undefined) x = x.withValueMax(a.max);
+    if (a.cat) x = x.withCategory(a.cat);
+    return x;
 });
+configExposes.push(
+    e.enum('pump_mode', ea.ALL, Object.keys(PUMP_MODE_LOOKUP))
+        .withDescription('Pump driver: relay (G2), transistor (G1), or both (default; moisture off)')
+        .withCategory('config'),
+);
+
+// ---- the plain-custom-cluster part as a self-contained modernExtend ----
+const plantPumpConfig = {
+    isModernExtend: true,
+    fromZigbee: [fzPumpConfig],
+    toZigbee: [tzPumpConfig],
+    exposes: configExposes,
+    configure: [
+        async (device) => {
+            // Read initial values by NUMERIC cluster id — no name lookup, so this can never
+            // throw "has no input cluster". Tolerant: a slow link shouldn't fail the interview.
+            try {
+                const ep = device.getEndpoint(PUMP_EP);
+                const ids = ATTRS.filter((a) => a.access !== 'SET').map((a) => a.id).concat([PUMP_MODE_ID]);
+                await ep.read(CLUSTER, ids);
+            } catch (e) { /* best-effort; entities still work on demand */ }
+        },
+    ],
+};
 
 const definition = {
     zigbeeModel: ['M5NanoH2.PlantPump'], // Basic attr 0x0005 (model id) — see zigbee_device.c
@@ -47,140 +154,18 @@ const definition = {
     description: 'ESP32-H2 Zigbee plant pump (pump / auto-water + soil moisture, IR NEC)',
 
     extend: [
-        // ---- endpoint map: friendly name -> physical EP number
+        // endpoint map: friendly name -> physical EP number
         m.deviceEndpoints({endpoints: {pump: 10, auto: 11, soil: 13}}),
-
-        // ---- two On/Off Output endpoints -> state_pump / state_auto
-        //      (pump mode is now the 0xFC00 attr 0x0009, not an endpoint)
-        m.onOff({
-            endpointNames: ['pump', 'auto'],
-            powerOnBehavior: false, // firmware is boot-safe OFF; no genOnOff 0x4003 attr
-            configureReporting: true,
-        }),
-
-        // ---- register the PLAIN custom config cluster 0xFC00 (no manufacturerCode)
-        m.deviceAddCustomCluster('plantPumpConfig', {
-            ID: 0xFC00,
-            attributes: {
-                maxRuntimeS:   {ID: 0x0000, type: D.UINT16},
-                minOffTimeS:   {ID: 0x0001, type: D.UINT16},
-                dryThreshold:  {ID: 0x0002, type: D.UINT8},
-                wetThreshold:  {ID: 0x0003, type: D.UINT8},
-                autoIntervalS: {ID: 0x0004, type: D.UINT32},
-                autoDurationS: {ID: 0x0005, type: D.UINT16},
-                moistRawAir:   {ID: 0x0006, type: D.UINT16},
-                moistRawWater: {ID: 0x0007, type: D.UINT16},
-                statusFlags:   {ID: 0x0008, type: D.UINT8},
-                pumpMode:      {ID: 0x0009, type: D.UINT8},  // 0=relay,1=transistor,2=both
-                irNec:         {ID: 0x000A, type: D.UINT32}, // write (address<<16)|command
-                evtlogCount:   {ID: 0x000B, type: D.UINT16}, // R/O: events stored in the ring
-                evtlogSelect:  {ID: 0x000C, type: D.UINT16}, // R/W cursor: write index i (0=oldest)
-                evtlogEntry:   {ID: 0x000D, type: D.UINT32}, // R/O: (type<<24)|(boot<<16)|arg
-                evtlogTime:    {ID: 0x000E, type: D.UINT32}, // R/O: uptime_s of selected event
-            },
-            commands: {},
-            commandsResponse: {},
-        }),
-
-        // ---- config numbers (read/write) exposed as HA number entities
-        cfgNum('max_runtime_s', 0x0000, D.UINT16, 'Max pump runtime (safety cap)',
-            {unit: 's', valueMin: 1, valueMax: 3600}),
-        cfgNum('min_off_time_s', 0x0001, D.UINT16, 'Min off/cooldown between runs',
-            {unit: 's', valueMin: 0, valueMax: 3600}),
-        cfgNum('dry_threshold_pct', 0x0002, D.UINT8, 'Start auto-water below this soil %',
-            {unit: '%', valueMin: 0, valueMax: 100}),
-        cfgNum('wet_threshold_pct', 0x0003, D.UINT8, 'Stop auto-water above this soil %',
-            {unit: '%', valueMin: 0, valueMax: 100}),
-        cfgNum('auto_interval_s', 0x0004, D.UINT32, 'Interval between auto-water cycles',
-            {unit: 's', valueMin: 0, valueMax: 604800}),
-        cfgNum('auto_duration_s', 0x0005, D.UINT16, 'Auto-water pulse duration',
-            {unit: 's', valueMin: 0, valueMax: 3600}),
-        cfgNum('moist_raw_air', 0x0006, D.UINT16, 'Dry (air) ADC calibration point',
-            {entityCategory: 'config', valueMin: 0, valueMax: 4095}),
-        cfgNum('moist_raw_water', 0x0007, D.UINT16, 'Wet (water) ADC calibration point',
-            {entityCategory: 'config', valueMin: 0, valueMax: 4095}),
-
-        // ---- read-only status flags bitmask (EP10, attr 0x0008)
-        m.numeric({
-            name: 'status_flags',
-            cluster: 'plantPumpConfig',
-            attribute: {ID: 0x0008, type: D.UINT8},
-            description: 'Pump status flags bitmask (maxrun/cooldown/dryrun/...)',
-            access: 'STATE_GET', // read-only diagnostic
-            endpointNames: ['pump'],
-            entityCategory: 'diagnostic',
-        }),
-
-        // ---- pump mode select (EP10, attr 0x0009, read/write enum)
-        //      0=relay (G2 only), 1=transistor (G1 only), 2=both (G1+G2 together, default).
-        //      In BOTH there is no free Grove pin, so the moisture sensor is auto-disabled.
-        m.enumLookup({
-            name: 'pump_mode',
-            cluster: 'plantPumpConfig',
-            attribute: {ID: 0x0009, type: D.UINT8},
-            lookup: {relay: 0, transistor: 1, both: 2},
-            description: 'Pump driver: relay (G2), transistor (G1), or both (default; moisture off)',
-            access: 'ALL', // read + write
-            endpointNames: ['pump'],
-            entityCategory: 'config',
-        }),
-
-        // ---- IR NEC transmit (EP10, attr 0x000A, write to send one NEC frame)
-        //      Write (address << 16) | command; the firmware pulses the GPIO3 IR LED.
-        cfgNum('ir_nec', 0x000A, D.UINT32,
-            'Transmit an IR NEC frame: write (address << 16) | command',
-            {valueMin: 0, valueMax: 4294967295}),
-
-        // ---- persistent event log (EP10, attrs 0x000B..0x000E) — a CURSOR readout.
-        //      Write evtlog_select = i (0 = oldest); the firmware refreshes evtlog_count /
-        //      evtlog_entry / evtlog_time so HA reads them back for that event. Unpack
-        //      evtlog_entry as (type << 24) | (boot << 16) | arg; evtlog_time is uptime_s.
-        m.numeric({
-            name: 'evtlog_select',
-            cluster: 'plantPumpConfig',
-            attribute: {ID: 0x000C, type: D.UINT16},
-            description: 'Event-log cursor: write index i (0 = oldest) to select an event',
-            access: 'ALL',              // read + write
-            endpointNames: ['pump'],
-            entityCategory: 'config',   // settable -> must be config, not diagnostic (Z2M 2.x rule)
-            valueMin: 0,
-            valueMax: 1024,
-        }),
-        m.numeric({
-            name: 'evtlog_count',
-            cluster: 'plantPumpConfig',
-            attribute: {ID: 0x000B, type: D.UINT16},
-            description: 'Number of events stored in the persistent event ring',
-            access: 'STATE_GET',        // read-only diagnostic
-            endpointNames: ['pump'],
-            entityCategory: 'diagnostic',
-        }),
-        m.numeric({
-            name: 'evtlog_entry',
-            cluster: 'plantPumpConfig',
-            attribute: {ID: 0x000D, type: D.UINT32},
-            description: 'Packed selected event = (type << 24) | (boot << 16) | arg',
-            access: 'STATE_GET',        // read-only diagnostic
-            endpointNames: ['pump'],
-            entityCategory: 'diagnostic',
-        }),
-        m.numeric({
-            name: 'evtlog_time',
-            cluster: 'plantPumpConfig',
-            attribute: {ID: 0x000E, type: D.UINT32},
-            description: 'Uptime (s) of the selected event',
-            access: 'STATE_GET',        // read-only diagnostic
-            endpointNames: ['pump'],
-            entityCategory: 'diagnostic',
-        }),
-
-        // ---- soil moisture on EP13, reported by firmware as Relative Humidity % (x100)
+        // two On/Off Output endpoints -> state_pump / state_auto (standard cluster)
+        m.onOff({endpointNames: ['pump', 'auto'], powerOnBehavior: false, configureReporting: true}),
+        // soil moisture on EP13, reported as Relative Humidity % (standard cluster)
         m.humidity({endpointNames: ['soil']}),
-
         m.identify(),
+        // custom 0xFC00 config cluster (numeric-id matching — see note at top)
+        plantPumpConfig,
     ],
 
-    meta: {multiEndpoint: true}, // REQUIRED: pump/auto share genOnOff on different EPs
+    meta: {multiEndpoint: true}, // pump/auto share genOnOff on different EPs
 };
 
 module.exports = definition;
