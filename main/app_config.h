@@ -32,9 +32,10 @@
 #define MOISTURE_FAULT_RAW_HI        4050    /* above this = open/disconnected  -> fault   */
 
 /* ---- Button ---- */
-#define BUTTON_PUMP_PULSE_S          5u      /* short-press waters the plant for this many seconds (timed, auto-off) */
 #define BUTTON_LONGPRESS_MS          3000    /* >= this held  -> factory reset / network leave */
-#define BUTTON_DOUBLECLICK_MS        400     /* two presses within this -> toggle auto-water    */
+#define BUTTON_DOUBLECLICK_MS        280     /* two presses within this -> toggle auto-water.
+                                              * Single-press acts after this window closes, so
+                                              * keep it short for a snappy on/off toggle.       */
 #define BUTTON_DEBOUNCE_MS           30
 
 /* ---- Zigbee reporting ---- */

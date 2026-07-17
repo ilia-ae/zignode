@@ -2,8 +2,7 @@
  * button.c — BOOT/user button on GPIO9 (active-LOW, external + internal pull-up).
  *
  * Gestures (thresholds from app_config.h):
- *   - short single press (<LONGPRESS, no second press) -> water for BUTTON_PUMP_PULSE_S
- *                                                          seconds (or cancel if running)
+ *   - single short press                                -> TOGGLE pump ON/OFF (persistent)
  *   - double press (two press-downs within DOUBLECLICK) -> toggle auto-water + report
  *   - long press (held >=LONGPRESS)                     -> Zigbee factory reset
  *
@@ -141,16 +140,15 @@ static void button_task(void *arg)
             zigbee_report_auto(scheduler_is_enabled());
             /* the second press is still held; its release wakes the idle loop, where the
              * debounce guard sees "not pressed" and discards it — no spurious action. */
-        } else if (pump_is_on()) {
-            /* a run is in progress (button pulse / auto / Zigbee) -> let the button cancel it */
-            ESP_LOGI(TAG, "short-press -> pump OFF (cancel)");
-            pump_set(false);       /* fires the state cb -> LED cyan off + Zigbee report */
         } else {
-            /* "water the plant now": a timed pulse that auto-stops after BUTTON_PUMP_PULSE_S.
-             * pump_run_for() still enforces max-runtime / min-off / dry-run and drives the
-             * RGB to LED_STATE_PUMPING (cyan) for the duration via the pump state callback. */
-            ESP_LOGI(TAG, "short-press -> pump ON for %us", BUTTON_PUMP_PULSE_S);
-            pump_run_for(BUTTON_PUMP_PULSE_S);
+            /* single short press -> TOGGLE the pump on/off (persistent state, not a timed
+             * pulse): each press flips the relay and it holds. pump_set() fires the state
+             * callback -> RGB cyan/idle + Zigbee report, so HA and the LED track it live.
+             * The max-runtime safety cap still auto-stops a forgotten ON, and min-off /
+             * dry-run guards inside pump_set() still apply. */
+            bool on = !pump_is_on();
+            ESP_LOGI(TAG, "short-press -> pump %s", on ? "ON" : "OFF");
+            pump_set(on);
         }
     }
 }
@@ -183,7 +181,7 @@ esp_err_t button_init(void)
         return ESP_ERR_NO_MEM;
     }
 
-    ESP_LOGI(TAG, "init: GPIO%d active-low (short=pump, double=auto, %ds hold=reset)",
+    ESP_LOGI(TAG, "init: GPIO%d active-low (tap=pump toggle, double=auto, %ds hold=reset)",
              PIN_BUTTON, BUTTON_LONGPRESS_MS / 1000);
     return ESP_OK;
 }
