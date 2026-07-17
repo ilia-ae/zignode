@@ -96,21 +96,23 @@ static esp_err_t arm_watchdog_locked(void)
     return err;
 }
 
-static esp_err_t set_locked(bool on)
+static esp_err_t set_locked(bool on, bool ignore_cooldown)
 {
     const int64_t now = esp_timer_get_time();
 
     if (on) {
         if (s_on) return ESP_OK;                       /* already running — keep the armed timer */
 
-        /* dry-run / water-available gate */
+        /* dry-run / water-available gate (always enforced — never pump dry) */
         if (!s_run_permitted) {
             s_flags |= PUMP_FLAG_DRYRUN_BLOCK;
             ESP_LOGW(TAG, "start refused: run not permitted (dry-run gate)");
             return ESP_ERR_INVALID_STATE;
         }
-        /* min-off cooldown (skip if never ran yet) */
-        if (s_off_since_us != 0 &&
+        /* min-off cooldown: protects the motor/relay from rapid AUTO cycling. Deliberate
+         * MANUAL control (button / HA, via pump_set) passes ignore_cooldown so a user can
+         * freely toggle ON->OFF->ON without waiting out min_off_time. (skip if never ran yet) */
+        if (!ignore_cooldown && s_off_since_us != 0 &&
             (now - s_off_since_us) < (int64_t)s_min_off_time * 1000000LL) {
             s_flags |= PUMP_FLAG_COOLDOWN;
             ESP_LOGW(TAG, "start refused: min-off cooldown active");
@@ -151,7 +153,7 @@ static void maxrun_cb(void *arg)
     LOCK();
     if (s_on) {
         ESP_LOGW(TAG, "MAX-RUNTIME cutoff (%us) — forcing OFF", (unsigned)s_run_limit_s);
-        set_locked(false);
+        set_locked(false, false);
         s_flags |= PUMP_FLAG_MAXRUN_TRIPPED;
         on = s_on; fl = s_flags; cb = s_cb; fire = true;
     }
@@ -207,7 +209,7 @@ esp_err_t pump_set_mode(pump_mode_t mode)
 
     LOCK();
     if (mode != s_mode) {
-        set_locked(false);       /* force BOTH pins OFF before switching driver */
+        set_locked(false, false);       /* force BOTH pins OFF before switching driver */
         s_mode = mode;
         drive_pins(false);       /* park the newly-selected mode's pins at OFF */
         ESP_LOGI(TAG, "mode -> %s", mode_name(mode));
@@ -232,7 +234,7 @@ esp_err_t pump_set(bool on_req)
 
     LOCK();
     if (on_req) s_run_limit_s = 0;   /* untimed -> cap = effective max runtime */
-    esp_err_t r = set_locked(on_req);
+    esp_err_t r = set_locked(on_req, true);   /* manual: bypass min-off cooldown */
     on = s_on; fl = s_flags; cb = s_cb;
     UNLOCK();
 
@@ -253,7 +255,7 @@ esp_err_t pump_run_for(uint16_t run_s)
         s_on_since_us = esp_timer_get_time();
         r = arm_watchdog_locked();
     } else {
-        r = set_locked(true);
+        r = set_locked(true, false);   /* auto-water: keep min-off cooldown */
     }
     on = s_on; fl = s_flags; cb = s_cb;
     UNLOCK();
@@ -316,7 +318,7 @@ void pump_set_run_permitted(bool permitted, bool force_off)
          * fault (scheduler dry-run gate), so surface both the block and the fault bit. */
         s_flags |= (PUMP_FLAG_DRYRUN_BLOCK | PUMP_FLAG_SENSOR_FAULT);
         if (force_off && s_on) {
-            set_locked(false);
+            set_locked(false, false);
             on = s_on; fl = s_flags; cb = s_cb; fire = true;
         }
     } else {
