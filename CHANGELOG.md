@@ -8,7 +8,51 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] - 2026-07-17
+
+First release **verified end-to-end on real hardware**: the device joins Home Assistant /
+Zigbee2MQTT, is controllable, reports live at a 15 s heartbeat, and its settings persist
+across reboots and power-cycles.
+
+### Fixed — Home Assistant / Zigbee2MQTT bring-up (2026-07-16/17, on hardware)
+- **The device could never join any Zigbee network — the real blocker.** The M5NanoH2's
+  ESP32-H2 is chip rev **v1.2 (ECO5)**, which **ESP-IDF v5.4.0 does not support**. The project
+  only booted on it via the `CONFIG_ESP32H2_REV100_DEVELOPMENT` *Preview* flag, which relaxes
+  the boot-revision gate **without** the v1.2 RF/PHY bring-up (that landed in v5.4.1) — leaving
+  an uncalibrated, **deaf 802.15.4 receiver**: the device transmitted beacon requests but heard
+  *zero* beacons on all 16 channels, so it never found a network. **Fixed by upgrading to
+  ESP-IDF v5.4.4** (libphy 310→324, real ECO5 calibration) and **removing the dev flag**
+  (on v5.4.1+ the default rev range boots v1.2 natively). See `docs/TROUBLESHOOTING.md` and
+  Espressif advisory AR2025-002. Ruled out along the way (none were the cause): channel, role,
+  min-join-LQI (#363), TC link key, and the converter.
+- **IR init failed (`rmt: no free tx channels`).** The WS2812 status LED and the IR blaster
+  each requested `mem_block_symbols = 64`; the ESP32-H2 has only 2 RMT-TX channels of 48 words,
+  so the two together needed 4. Lowered both to 48 → both initialize.
+- **Custom `0xFC00` config cluster was not decoded by Z2M** (`cluster undefined`, garbage
+  config values, `has no input cluster plantPumpConfig`). Root cause: Z2M's
+  `deviceAddCustomCluster` does not persist the cluster name (Z2M #22425), compounded by
+  zigbee-herdsman rendering an unresolved cluster's name as the **string** `"64512"` while its
+  `fromZigbee` filter is a strict `===`. Rewrote the converter to match `0xFC00` and its
+  attributes by **numeric id**, registered under **both** the numeric and string cluster keys
+  (no `deviceAddCustomCluster`, no firmware manufacturer code). Config entities now read + write.
+- **"Firmware version: Unknown"** — the Basic cluster now advertises `swBuildId` (0x4000) =
+  the release version.
+- **Autonomous reporting didn't survive a power-cycle.** Attribute reports need a binding, and
+  the one the coordinator creates is lost when the device reboots. The device now **self-binds**
+  its reportable clusters (onOff EP10/11, humidity EP13) to the coordinator on every boot, so
+  reporting resumes automatically after any power loss — no manual Reconfigure. Verified by
+  hard-resetting the board and watching reports resume with zero coordinator action.
+
+### Changed
+- **Button single short-press toggles the pump on/off** — a persistent latching state driven
+  through `pump_set()` (so HA and the RGB LED track it live, and the `max_runtime_s` safety cap
+  still auto-stops a forgotten ON), replacing the interim 5 s timed-pulse. Double-press toggles
+  auto-water; a ≥3 s hold factory-resets. Double-click window tightened 400 → 280 ms so the
+  toggle feels immediate.
+- Report heartbeat `REPORT_MAX_INTERVAL_S` 60 → 15 s (mains router never sleeps → frequent
+  reports are free). The coordinator's `configureReporting` (in the Z2M converter) sets the
+  effective cadence.
+- Repo hygiene: stopped tracking the clangd index (`.cache/`) and ignore editor caches.
 
 ### Added
 - **Persistent event log** — new `event_log.[ch]` module: a bounded (default 256 events ×
@@ -46,12 +90,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rollback disabled for first bring-up.
 - **Verified on hardware:** boots stable, the Zigbee stack runs and retries network
   steering (no coordinator present yet) — no reboot loop.
-
-### Changed
-- **Button short-press now waters for 5 s** (`pump_run_for(BUTTON_PUMP_PULSE_S)`, a timed
-  auto-off pulse) instead of a latching on/off toggle; pressing again mid-run cancels it.
-  The RGB LED shows cyan (`LED_STATE_PUMPING`) for the pulse duration and the blue LED
-  blinks on the press. Double-press still toggles auto-water; long-press still factory-resets.
 
 ### Fixed — post-implementation adversarial review (2026-07-15)
 - **Deadlock:** the pump state callback was fired while holding the control mutex,
@@ -126,5 +164,5 @@ the classic `esp_zb_*` API (`esp-zigbee-lib` 1.6.x).
 - Project docs: `docs/DESIGN.md` (firmware contract), `docs/REUSE.md` (reuse map),
   `docs/BUILD.md`, and compliance files (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`).
 
-[Unreleased]: https://github.com/ilia-ae/m5nanoh2-plant-pump/compare/v0.1.0...HEAD
+[1.0.0]: https://github.com/ilia-ae/m5nanoh2-plant-pump/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/ilia-ae/m5nanoh2-plant-pump/releases/tag/v0.1.0

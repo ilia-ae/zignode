@@ -166,7 +166,7 @@ the firmware loads that record and refreshes `0x000B evtlog_count`,
 | `moisture.[ch]` | ADC oneshot on the free Grove pin, calibration, %; hysteresis handled by scheduler. |
 | `scheduler.[ch]` | Interval auto-watering gated by moisture + all pump safety. |
 | `status_led.[ch]` | WS2812 (power-enable GPIO10 + data GPIO11) state colors; blue LED activity. |
-| `button.[ch]` | GPIO9: short=water 5 s pulse (or cancel), double=toggle auto-water, long(>3s)=factory reset. |
+| `button.[ch]` | GPIO9: short=toggle pump on/off (persistent), double=toggle auto-water, long(>3s)=factory reset. |
 | `nvs_store.[ch]` | Persist `pump_settings_t`. |
 | `event_log.[ch]` | Bounded wear-safe persistent event ring in the dedicated `evtlog` NVS partition; serial dump at boot + Zigbee cursor readout (0xFC00 attrs 0x000B–0x000E). |
 | `zigbee_device.[ch]` | Stack init, endpoints/clusters, action handler, reporting, OTA client. |
