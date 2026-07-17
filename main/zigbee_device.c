@@ -33,6 +33,9 @@
 
 #include "esp_zigbee_core.h"
 #include "esp_zigbee_secur.h"          /* esp_zb_secur_network_min_join_lqi_set() */
+#include "aps/esp_zigbee_aps.h"        /* esp_zb_aps_get_trust_center_address() */
+#include "zdo/esp_zigbee_zdo_command.h"/* esp_zb_zdo_device_bind_req() */
+#include "zdo/esp_zigbee_zdo_common.h" /* ESP_ZB_ZDO_BIND_DST_ADDR_MODE_64_BIT_EXTENDED */
 #include "ha/esp_zigbee_ha_standard.h"
 
 #if CONFIG_PUMP_ENABLE_OTA
@@ -288,8 +291,39 @@ static esp_zb_ep_list_t *build_endpoints(void)
 /* ---------------------------------------------------------------------------
  * Attribute reporting (periodic) for On/Off (EP10) and Humidity (EP13)
  * ------------------------------------------------------------------------- */
+/* Create a binding on THIS device (src EP/cluster -> coordinator) so autonomous attribute
+ * reports always have a destination. The coordinator normally sets this up via Configure
+ * Reporting, but that binding does NOT survive a device power-cycle — so reporting silently
+ * stopped after a reboot until a manual Z2M "Reconfigure". Doing it ourselves on every boot
+ * (configure_reporting runs on both first-join and rejoin) makes reporting power-cycle-proof.
+ * req_dst_addr = our own short address -> the binding entry is stored locally. Identical
+ * duplicate bindings are coalesced by the stack, so re-running each boot is safe. */
+static void selfbind_cb(esp_zb_zdp_status_t status, void *ctx)
+{
+    ESP_LOGI(TAG, "self-bind EP%d -> coordinator: status %d", (int)(intptr_t)ctx, (int)status);
+}
+
+static void selfbind_to_coordinator(uint8_t src_ep, uint16_t cluster_id)
+{
+    esp_zb_zdo_bind_req_param_t req = {0};
+    esp_zb_get_long_address(req.src_address);                         /* our IEEE (holds the entry) */
+    req.src_endp      = src_ep;
+    req.cluster_id    = cluster_id;
+    req.dst_addr_mode = ESP_ZB_ZDO_BIND_DST_ADDR_MODE_64_BIT_EXTENDED;
+    esp_zb_aps_get_trust_center_address(req.dst_address_u.addr_long); /* trust center == coordinator */
+    req.dst_endp      = 1;                                            /* coordinator app endpoint */
+    req.req_dst_addr  = esp_zb_get_short_address();                   /* self -> store binding locally */
+    esp_zb_zdo_device_bind_req(&req, selfbind_cb, (void *)(intptr_t)src_ep);
+}
+
 static void configure_reporting(void)
 {
+    /* Bind our reportable clusters to the coordinator first, so the reports below have
+     * somewhere to go even after a power-cycle (see selfbind_to_coordinator). */
+    selfbind_to_coordinator(EP_PUMP,      ESP_ZB_ZCL_CLUSTER_ID_ON_OFF);
+    selfbind_to_coordinator(EP_AUTOWATER, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF);
+    selfbind_to_coordinator(EP_SOIL,      ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT);
+
     esp_zb_zcl_reporting_info_t rep_onoff = {
         .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
         .ep           = EP_PUMP,
