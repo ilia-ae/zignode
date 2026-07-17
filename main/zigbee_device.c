@@ -340,6 +340,24 @@ static void configure_reporting(void)
     };
     esp_zb_zcl_update_reporting_info(&rep_onoff);
 
+    /* Auto-water On/Off (EP11) — same heartbeat + on-change so its state survives a
+     * power-cycle without depending on the coordinator re-configuring reporting. */
+    esp_zb_zcl_reporting_info_t rep_auto = {
+        .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
+        .ep           = EP_AUTOWATER,
+        .cluster_id   = ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+        .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+        .attr_id      = ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID,
+        .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .manuf_code   = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC,
+        .u.send_info  = {
+            .min_interval = REPORT_MIN_INTERVAL_S, .max_interval = REPORT_MAX_INTERVAL_S,
+            .def_min_interval = REPORT_MIN_INTERVAL_S, .def_max_interval = REPORT_MAX_INTERVAL_S,
+            .delta.u8 = 1,
+        },
+    };
+    esp_zb_zcl_update_reporting_info(&rep_auto);
+
     esp_zb_zcl_reporting_info_t rep_hum = {
         .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
         .ep           = EP_SOIL,

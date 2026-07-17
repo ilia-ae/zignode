@@ -71,7 +71,8 @@ void app_main(void)
     nvs_store_init();
     pump_settings_load(&g_settings);
     ESP_LOGI(TAG, "settings: mode=%s max_runtime=%us auto=%d moisture=%d",
-             g_settings.mode == PUMP_MODE_RELAY ? "relay" : "transistor",
+             g_settings.mode == PUMP_MODE_RELAY ? "relay" :
+                 g_settings.mode == PUMP_MODE_TRANSISTOR ? "transistor" : "both",
              (unsigned)g_settings.max_runtime_s, g_settings.auto_enabled,
              g_settings.moisture_enabled);
 
