@@ -21,7 +21,6 @@
 #include "board.h"
 #include "pump_control.h"
 #include "moisture.h"
-#include "scheduler.h"
 #include "status_led.h"
 #include "button.h"
 #include "nvs_store.h"
@@ -30,6 +29,7 @@
 #include "event_log.h"
 #include "pp_notify.h"
 #include "watering_program.h"
+#include "watering_engine.h"
 
 /* Log tag kept as "app" so boot logs stay byte-identical through the extraction; it is
  * renamed to "plant_pump" in the dedicated rename step. */
@@ -59,7 +59,7 @@ static void on_pump_state(bool on, uint8_t flags)
     } else if (on) {
         pp_status_led_set(LED_STATE_PUMPING);
     } else {
-        pp_status_led_set(pp_scheduler_is_enabled() ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
+        pp_status_led_set(pp_we_is_enabled() ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
     }
     pp_event_log_add(on ? EVT_PUMP_ON : EVT_PUMP_OFF, flags);
     pp_zigbee_report_pump(on, flags);   /* no-op until the stack is up */
@@ -158,15 +158,13 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
     }
 #endif
 
-    /* 6. Interval auto-watering loop (also does periodic moisture read + reporting +
-     *    dry-run gating; the pump can only ever run through pp_pump_run_for()). */
+    /* 6. Watering engine: evaluates the programmable rules (and does the periodic
+     *    moisture read + report + dry-run gating the old scheduler did). The pump can
+     *    only ever run through pp_pump_run_for(), so every safety gate still applies. */
 #if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
-    TRY(pp_scheduler_init(), "scheduler");
-    pp_scheduler_set_interval_s(pp_g_settings.auto_interval_s);
-    pp_scheduler_set_duration_s(pp_g_settings.auto_duration_s);
-    pp_scheduler_set_thresholds(pp_g_settings.dry_threshold_pct, pp_g_settings.wet_threshold_pct);
-    pp_scheduler_register_state_cb(on_sched_state);
-    pp_scheduler_set_enabled(pp_g_settings.auto_enabled);
+    TRY(pp_we_init(), "watering_engine");
+    pp_we_register_state_cb(on_sched_state);
+    pp_we_set_enabled(pp_g_settings.auto_enabled && pp_wp_automation_enabled());
 #endif
 
     /* 7. Physical button. */

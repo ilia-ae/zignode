@@ -45,6 +45,20 @@ pump_mode_t pp_pump_get_mode(void);
 
 /* THE choke-point. Honors mutual-exclusion, min-off cooldown and dry-run gate,
  * and (re)arms/cancels the max-runtime watchdog. */
+/* Who started the run that is currently ON. Lets the automation engine tell its own pulse
+ * apart from a manual/HA run and never stop a run it does not own — the previous
+ * "!pump_is_on()" guard had a whole tick of blind spot. */
+typedef enum {
+    PUMP_SRC_NONE   = 0,
+    PUMP_SRC_MANUAL = 1,   /* button or a Zigbee On/Off command -> bypasses min-off  */
+    PUMP_SRC_AUTO   = 2,   /* the watering engine -> min-off cooldown enforced       */
+} pump_src_t;
+
+pump_src_t pp_pump_run_source(void);
+
+/* Incremented on every OFF->ON transition, so a caller can pin "the run I started". */
+uint32_t   pp_pump_run_seq(void);
+
 esp_err_t pp_pump_set(bool on);
 bool pp_pump_is_on(void);
 

@@ -19,10 +19,10 @@ idf_component_register(
     SRCS
         "src/plant_pump.c"
         "src/watering_program.c"
+        "src/watering_engine.c"
         "src/board.c"
         "src/pump_control.c"
         "src/moisture.c"
-        "src/scheduler.c"
         "src/status_led.c"
         "src/button.c"
         "src/nvs_store.c"

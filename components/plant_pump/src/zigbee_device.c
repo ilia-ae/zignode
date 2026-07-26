@@ -14,7 +14,7 @@
 #include "zigbee_device.h"
 #include "app_config.h"
 #include "pump_control.h"
-#include "scheduler.h"
+#include "watering_engine.h"
 #include "moisture.h"
 #include "nvs_store.h"
 #include "status_led.h"
@@ -405,7 +405,7 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             pp_pump_set(on);
             break;
         case EP_AUTOWATER:
-            pp_scheduler_set_enabled(on);
+            pp_we_set_enabled(on);
             pp_g_settings.auto_enabled = on;
             pp_pump_settings_save_field();
             break;
@@ -423,15 +423,13 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
         case ATTR_MIN_OFF_TIME_S:
             pp_g_settings.min_off_time_s = *(uint16_t *)val; pp_pump_set_min_off_time_s(pp_g_settings.min_off_time_s); break;
         case ATTR_DRY_THRESHOLD:
-            pp_g_settings.dry_threshold_pct = *(uint8_t *)val;
-            pp_scheduler_set_thresholds(pp_g_settings.dry_threshold_pct, pp_g_settings.wet_threshold_pct); break;
+            pp_g_settings.dry_threshold_pct = *(uint8_t *)val; break;
         case ATTR_WET_THRESHOLD:
-            pp_g_settings.wet_threshold_pct = *(uint8_t *)val;
-            pp_scheduler_set_thresholds(pp_g_settings.dry_threshold_pct, pp_g_settings.wet_threshold_pct); break;
+            pp_g_settings.wet_threshold_pct = *(uint8_t *)val; break;
         case ATTR_AUTO_INTERVAL_S:
-            pp_g_settings.auto_interval_s = *(uint32_t *)val; pp_scheduler_set_interval_s(pp_g_settings.auto_interval_s); break;
+            pp_g_settings.auto_interval_s = *(uint32_t *)val; break;   /* legacy: superseded by the rule table */
         case ATTR_AUTO_DURATION_S:
-            pp_g_settings.auto_duration_s = *(uint16_t *)val; pp_scheduler_set_duration_s(pp_g_settings.auto_duration_s); break;
+            pp_g_settings.auto_duration_s = *(uint16_t *)val; break;   /* legacy: superseded by the rule table */
         case ATTR_MOIST_RAW_AIR:
             pp_g_settings.moist_raw_air = *(uint16_t *)val;
             pp_moisture_set_calibration(pp_g_settings.moist_raw_air, pp_g_settings.moist_raw_water); break;

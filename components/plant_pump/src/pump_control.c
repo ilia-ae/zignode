@@ -38,6 +38,8 @@ static int64_t     s_on_since_us   = 0;
 static int64_t     s_off_since_us  = 0;   /* 0 = never yet turned off (no cooldown) */
 static uint16_t    s_run_limit_s   = 0;   /* effective hard cap for the current run  */
 static pump_state_cb_t s_cb        = NULL;
+static pump_src_t  s_src           = PUMP_SRC_NONE;  /* who owns the current run */
+static uint32_t    s_run_seq       = 0;              /* ++ on every OFF->ON      */
 
 #define LOCK()   xSemaphoreTakeRecursive(s_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGiveRecursive(s_lock)
@@ -124,6 +126,7 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
         s_flags &= ~(PUMP_FLAG_COOLDOWN | PUMP_FLAG_DRYRUN_BLOCK | PUMP_FLAG_MAXRUN_TRIPPED);
         s_flags |= PUMP_FLAG_PUMPING;
         s_on = true;
+        s_run_seq++;                 /* pin this run for the engine's ownership check */
         s_on_since_us = now;
         if (s_run_limit_s == 0) s_run_limit_s = effective_cap_s();
         drive_pins(true);
@@ -136,6 +139,7 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
         drive_pins(false);
         if (s_on) s_off_since_us = now;
         s_on = false;
+        s_src = PUMP_SRC_NONE;
         s_run_limit_s = 0;
         s_flags &= ~PUMP_FLAG_PUMPING;
         ESP_LOGI(TAG, "pump OFF");
@@ -235,6 +239,7 @@ esp_err_t pp_pump_set(bool on_req)
 
     LOCK();
     if (on_req) s_run_limit_s = 0;   /* untimed -> cap = effective max runtime */
+    if (on_req) s_src = PUMP_SRC_MANUAL;
     esp_err_t r = set_locked(on_req, true);   /* manual: bypass min-off cooldown */
     on = s_on; fl = s_flags; cb = s_cb;
     UNLOCK();
@@ -256,6 +261,7 @@ esp_err_t pp_pump_run_for(uint16_t run_s)
         s_on_since_us = esp_timer_get_time();
         r = arm_watchdog_locked();
     } else {
+        s_src = PUMP_SRC_AUTO;
         r = set_locked(true, false);   /* auto-water: keep min-off cooldown */
     }
     on = s_on; fl = s_flags; cb = s_cb;
@@ -333,4 +339,16 @@ void pp_pump_set_run_permitted(bool permitted, bool force_off)
 void pp_pump_register_state_cb(pump_state_cb_t cb)
 {
     LOCK(); s_cb = cb; UNLOCK();
+}
+
+pump_src_t pp_pump_run_source(void)
+{
+    LOCK(); pump_src_t s = s_on ? s_src : PUMP_SRC_NONE; UNLOCK();
+    return s;
+}
+
+uint32_t pp_pump_run_seq(void)
+{
+    LOCK(); uint32_t q = s_run_seq; UNLOCK();
+    return q;
 }

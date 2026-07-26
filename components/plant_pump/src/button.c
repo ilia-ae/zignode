@@ -18,7 +18,7 @@
 #include "board_pins.h"
 #include "app_config.h"
 #include "pump_control.h"
-#include "scheduler.h"
+#include "watering_engine.h"
 #include "pp_notify.h"
 #include "status_led.h"
 #include "nvs_store.h"
@@ -133,12 +133,12 @@ static void button_task(void *arg)
         pp_status_led_blue_flash();   /* acknowledge the accepted gesture */
 
         if (double_click) {
-            bool en = !pp_scheduler_is_enabled();
+            bool en = !pp_we_is_enabled();
             ESP_LOGI(TAG, "double-press -> auto-water %s", en ? "ON" : "OFF");
-            pp_scheduler_set_enabled(en);
+            pp_we_set_enabled(en);
             pp_g_settings.auto_enabled = en;   /* persist so it survives reboot (matches the Zigbee path) */
             pp_pump_settings_save_field();
-            pp_notify_auto(pp_scheduler_is_enabled());
+            pp_notify_auto(pp_we_is_enabled());
             /* the second press is still held; its release wakes the idle loop, where the
              * debounce guard sees "not pressed" and discards it — no spurious action. */
         } else {
