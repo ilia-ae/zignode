@@ -1,0 +1,12 @@
+# Managed dependencies of the plant_pump component (pulled by idf.py at build time).
+# Pin the CLASSIC esp_zb_* API line (1.6.x) — do NOT jump to 2.0.x (new ezb_* API).
+# Espressif's own examples pin both libs as ~1.6.0: this resolves to the highest 1.6.x
+# of each (esp-zigbee-lib 1.6.8 + esp-zboss-lib 1.6.4 — zboss numbers differ, it has no 1.6.5+).
+#
+# Registry metadata (version/license/targets/examples) is added when the component is
+# prepared for publication; this file currently only declares what the build needs.
+dependencies:
+  idf: ">=5.3"
+  espressif/esp-zigbee-lib: "~1.6.0"
+  espressif/esp-zboss-lib: "~1.6.0"
+  espressif/led_strip: "^2.5.0"   # 2.5.x provides the led_pixel_format API status_led.c uses
