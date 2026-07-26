@@ -29,6 +29,7 @@ idf_component_register(
         "src/zigbee_device.c"
         "src/ir_blaster.c"
         "src/event_log.c"
+        "src/ota_guard.c"
     # include/ is the component's PUBLIC API surface — deliberately just plant_pump.h for
     # now (an app needs nothing else to run the firmware; growing a public API later is
     # easy, shrinking one is a breaking change). Everything else is component-private.

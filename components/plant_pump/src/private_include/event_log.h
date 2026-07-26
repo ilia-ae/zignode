@@ -25,7 +25,18 @@ typedef enum {
     EVT_IR_SENT       = 7,   /* arg = NEC command             */
     EVT_FACTORY_RESET = 8,   /* arg = 0                        */
     EVT_FAULT         = 9,   /* arg = pump status flags       */
+    EVT_OTA           = 10,  /* arg = PP_OTA_EVT_* below      */
 } event_type_t;
+
+/* arg values for EVT_OTA. Kept in the log because an update that goes wrong is exactly the
+ * thing you cannot debug over a link that is no longer there. */
+#define PP_OTA_EVT_REFUSED    1   /* download declined: the pump was running          */
+#define PP_OTA_EVT_START      2   /* download accepted, pump locked                    */
+#define PP_OTA_EVT_APPLYING   3   /* image written and selected, about to reboot        */
+#define PP_OTA_EVT_ABORTED    4   /* coordinator aborted / errored, lock released       */
+#define PP_OTA_EVT_STALLED    5   /* no progress within the stall timeout, lock released */
+#define PP_OTA_EVT_CONFIRMED  6   /* new image passed the health gate (no rollback)     */
+#define PP_OTA_EVT_UNCONFIRMED 7  /* confirmed on the fallback timer, never joined      */
 
 typedef struct __attribute__((packed)) {
     uint32_t uptime_s;   /* seconds since the boot that produced the event */

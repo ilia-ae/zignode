@@ -37,9 +37,12 @@ typedef struct {
      * Set false if the application already initialized NVS itself. Default: true. */
     bool init_nvs;
 
-    /* After a successful start, confirm the running image so the bootloader's rollback
-     * watchdog keeps it (no-op unless the image is in the pending-verify state).
-     * Default: true. */
+    /* Let the component decide whether a freshly installed image keeps running, so the
+     * bootloader's rollback watchdog can revert a bad one. It confirms the image only after
+     * the pump is parked, Zigbee has joined and some uptime has passed (with a fallback for
+     * an unreachable coordinator) — not merely because init returned. No-op unless the image
+     * is in the pending-verify state. Set false only if your application owns the
+     * esp_ota_mark_app_valid_cancel_rollback() decision itself. Default: true. */
     bool mark_app_valid;
 } plant_pump_config_t;
 

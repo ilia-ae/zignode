@@ -27,6 +27,7 @@
 #include "zigbee_device.h"
 #include "ir_blaster.h"
 #include "event_log.h"
+#include "ota_guard.h"
 #include "pp_notify.h"
 #include "watering_program.h"
 #include "watering_engine.h"
@@ -187,12 +188,20 @@ esp_err_t plant_pump_start(void)
     pp_status_led_set(LED_STATE_JOINING);
     TRY(pp_zigbee_device_start(), "zigbee");
 
-    /* Reaching here means init succeeded — confirm the image so the bootloader's
-     * rollback watchdog (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) keeps it. A crash
-     * before this point reverts to the previous slot, which is what we want for a
-     * bad OTA image. No-op if the image isn't in the pending-verify state. */
+    /* Hand the new-image decision to the health gate rather than confirming here. Reaching
+     * the end of init proves almost nothing — a bad image reaches it too — so the gate waits
+     * for the pump to be parked, Zigbee to have joined, and some uptime, with a fallback for
+     * a coordinator that is simply switched off. No-op unless this image is pending verify. */
     if (s_cfg.mark_app_valid) {
-        esp_ota_mark_app_valid_cancel_rollback();
+        esp_err_t gerr = pp_ota_guard_start();
+        if (gerr != ESP_OK) {
+            /* The gate could not arm, so nothing would ever confirm the image and the next
+             * reboot would revert it. Confirm now: a working image we cannot supervise beats
+             * a rollback loop. */
+            ESP_LOGE(TAG, "ota guard failed to arm (%s) — confirming the image directly",
+                     esp_err_to_name(gerr));
+            esp_ota_mark_app_valid_cancel_rollback();
+        }
     }
 
     ESP_LOGI(TAG, "M5NanoH2 plant pump ready");

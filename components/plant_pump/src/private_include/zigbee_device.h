@@ -93,6 +93,10 @@ void pp_zigbee_report_engine(void);
 /* Start the Zigbee task (creates endpoints, registers handlers, starts the stack). */
 esp_err_t pp_zigbee_device_start(void);
 
+/* True once the device is actually ON a network (rejoined at boot or freshly steered), which
+ * is what the OTA health gate waits for before confirming a new image. */
+bool pp_zigbee_is_joined(void);
+
 /* Push attribute updates so HA/Z2M reflect device-initiated changes
  * (button press, auto-water, max-runtime cutoff, moisture reading). */
 void pp_zigbee_report_pump(bool on, uint8_t flags);

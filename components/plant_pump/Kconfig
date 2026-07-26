@@ -43,6 +43,82 @@ menu "Plant Pump"
             Adds the ZCL OTA Upgrade cluster (client) to the pump endpoint. Requires
             the dual-slot partition table (ota_0/ota_1) and a Zigbee OTA image server.
 
+    config PLANT_PUMP_OTA_FILE_VERSION
+        hex "OTA image file version (monotonic release counter)"
+        depends on PLANT_PUMP_ENABLE_OTA
+        default 0x01010101
+        help
+            What the device reports as its current OTA fileVersion. A coordinator only offers
+            an image whose fileVersion is strictly HIGHER, so a value that never changes
+            means no update is ever offered — increment it on every release.
+
+            Treat it as an opaque counter, not as a version number: v1.0.0 shipped a
+            hard-coded 0x01010100, so the counter starts from that inherited value and simply
+            goes up by one per release (v1.1.0 = 0x01010101). The human-readable version
+            lives in the Basic cluster's swBuildId, which is what Home Assistant displays.
+
+    config PLANT_PUMP_OTA_IMAGE_TYPE
+        hex "OTA image type (MUST differ per board)"
+        depends on PLANT_PUMP_ENABLE_OTA
+        default 0x1011 if IDF_TARGET_ESP32H2
+        default 0x1012 if IDF_TARGET_ESP32C6
+        default 0x10FF
+        help
+            Together with the manufacturer code this is how a coordinator decides which image
+            belongs to this device — and it is the ONLY thing standing between an ESP32-C6
+            image and an ESP32-H2 that would refuse to boot it. Never give two boards the
+            same image type. Add a new value when you add a board.
+
+    config PLANT_PUMP_OTA_QUERY_INTERVAL_MIN
+        int "How often the device asks the coordinator for a new image (minutes)"
+        depends on PLANT_PUMP_ENABLE_OTA
+        range 1 1440
+        default 60
+        help
+            The ZCL OTA client polls the server on this interval — and, measured on a live
+            network, it also will not answer another Image Notify until the interval has
+            elapsed after a NO_IMAGE_AVAILABLE reply.
+
+            That matters because Zigbee2MQTT's "check for update" ALWAYS answers
+            NO_IMAGE_AVAILABLE (by design, so that merely checking cannot start a download).
+            With the ZCL default of 24 hours, one check therefore silences the device for a
+            day and the Update button then times out with "Device didn't respond to OTA
+            request". 60 minutes costs one small frame an hour on a mains-powered router and
+            makes "drop the image in the index and wait" the normal way to update.
+
+    config PLANT_PUMP_OTA_STALL_TIMEOUT_S
+        int "Release the pump lock if a download stalls for this long (s)"
+        depends on PLANT_PUMP_ENABLE_OTA
+        range 30 3600
+        default 300
+        help
+            The pump is locked for the duration of a download so the device cannot reboot
+            into a new image with water running. If the coordinator vanishes mid-transfer
+            it never sends an abort, so this timeout hands the pump back rather than
+            leaving the plant locked out until someone notices.
+
+    config PLANT_PUMP_OTA_CONFIRM_DELAY_S
+        int "Confirm a new image only after it has been healthy this long (s)"
+        depends on PLANT_PUMP_ENABLE_OTA
+        range 10 3600
+        default 60
+        help
+            With bootloader rollback enabled, a freshly flashed image starts in
+            PENDING_VERIFY and is reverted on the next reboot unless it confirms itself.
+            The component confirms only after the pump is parked, Zigbee has joined and
+            this many seconds of uptime have passed — so an image that crashes early, or
+            cannot talk to the network at all, is rolled back instead of kept.
+
+    config PLANT_PUMP_OTA_CONFIRM_FALLBACK_S
+        int "Confirm anyway after this long, even if Zigbee never joined (s)"
+        depends on PLANT_PUMP_ENABLE_OTA
+        range 60 7200
+        default 600
+        help
+            The escape hatch for the gate above. If your coordinator is simply switched
+            off, a perfectly good image would otherwise be rolled back for a reason that
+            has nothing to do with the image. Set to the maximum to demand a join.
+
     config PLANT_PUMP_ENABLE_IR
         bool "Enable IR (infrared) NEC transmitter"
         default y if IDF_TARGET_ESP32H2

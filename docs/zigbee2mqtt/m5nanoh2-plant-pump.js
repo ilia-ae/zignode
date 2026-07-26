@@ -326,12 +326,21 @@ const commonExtend = [
     plantPumpConfig,
 ];
 
+// `ota: true` is what makes Z2M report supports_ota and show the update button — it is a
+// plain definition property, not a modernExtend (verified against zigbee2mqtt 2.12:
+// bridge.js computes `supports_ota: !!device.definition.ota`). Images come from a LOCAL
+// index; nothing is published anywhere. See docs/OTA.md.
+//
+// The two boards MUST keep different OTA image types (0x1011 for the H2, 0x1012 for the C6,
+// see CONFIG_PLANT_PUMP_OTA_IMAGE_TYPE). A coordinator matches an image by manufacturer code
+// + image type alone, so a shared type would let it push an ESP32-C6 image to an ESP32-H2.
 const definitionH2 = {
     zigbeeModel: ['M5NanoH2.PlantPump'], // Basic attr 0x0005 (model id) — see zigbee_device.c
     model: 'M5NanoH2-PlantPump',
     vendor: 'ilia-ae',                   // Basic attr 0x0004 (manufacturer name)
     description: 'ESP32-H2 Zigbee plant pump (pump / auto-water + soil moisture, IR NEC)',
     extend: commonExtend,
+    ota: true,
     meta: {multiEndpoint: true}, // pump/auto share genOnOff on different EPs
 };
 
@@ -341,6 +350,7 @@ const definitionC6 = {
     vendor: 'ilia-ae',
     description: 'Seeed XIAO ESP32-C6 Zigbee plant pump (pump / auto-water; soil moisture via separate Zigbee sensors)',
     extend: commonExtend,
+    ota: true,
     meta: {multiEndpoint: true},
 };
 

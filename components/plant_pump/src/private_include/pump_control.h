@@ -29,6 +29,7 @@ typedef enum {
 #define PUMP_FLAG_SENSOR_FAULT   (1u << 2)   /* moisture read invalid                     */
 #define PUMP_FLAG_MAXRUN_TRIPPED (1u << 3)   /* last stop was a hard max-runtime cutoff   */
 #define PUMP_FLAG_COOLDOWN       (1u << 4)   /* start refused: min-off cooldown active     */
+#define PUMP_FLAG_INHIBITED      (1u << 5)   /* start refused: maintenance lock (OTA)     */
 
 /* Reason codes returned by pp_pump_set() when a start is refused. */
 /* Returns ESP_OK, or ESP_ERR_INVALID_STATE when blocked (check pp_pump_status_flags()). */
@@ -80,6 +81,19 @@ uint8_t  pp_pump_status_flags(void);
 /* Dry-run / water-available gate, driven by the moisture module.
  * permitted=false blocks new starts (and can force OFF if force_off=true). */
 void pp_pump_set_run_permitted(bool permitted, bool force_off);
+
+/* Maintenance lock: refuse EVERY start — manual included — until it is lifted.
+ *
+ * Deliberately separate from the dry-run gate above: two independent reasons to refuse must
+ * not clobber each other's flag bits, and this one outranks even a button press. The only
+ * user today is the OTA download: rebooting into a new image with the pump latched on would
+ * water the plant for as long as the reboot takes, and the relay path is driven active-LOW,
+ * so a reset floats that line instead of pulling it off.
+ *
+ * `why` is kept for the log line only; pass a string literal. Nesting is NOT supported — the
+ * caller that locks is the caller that unlocks. */
+void pp_pump_inhibit(bool inhibit, const char *why);
+bool pp_pump_is_inhibited(void);
 
 /* State-change callback (fires on every ON/OFF transition) for LED + Zigbee report. */
 typedef void (*pump_state_cb_t)(bool on, uint8_t flags);

@@ -43,6 +43,7 @@
 #if CONFIG_PLANT_PUMP_ENABLE_OTA
 #include "esp_ota_ops.h"
 #include "esp_app_format.h"
+#include "esp_timer.h"      /* stall watchdog for a download that stops mid-flight */
 #endif
 
 static const char *TAG = "zb";
@@ -57,7 +58,7 @@ static const char *TAG = "zb";
 #endif
 /* swBuildId (Basic 0x4000) = Home Assistant / Z2M "Firmware version". ZCL char string:
  * first byte is the length. Bump this on each release. */
-#define ZB_SW_BUILD_ID "\x05" "1.0.0"                 /* len 5  */
+#define ZB_SW_BUILD_ID "\x05" "1.1.0"                 /* len 5  */
 
 #define HA_ON_OFF_OUTPUT_DEVICE_ID  ESP_ZB_HA_ON_OFF_OUTPUT_DEVICE_ID
 #define HUMIDITY_SENSOR_DEVICE_ID   0x0307            /* generic sensor device id (Z2M binds by cluster) */
@@ -226,8 +227,12 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
 #if CONFIG_PLANT_PUMP_ENABLE_OTA
 /* OTA Upgrade client cluster (see esp_zigbee_ota/ota_client). VERIFY struct/field names. */
 #define OTA_UPGRADE_MANUFACTURER  0x131B
-#define OTA_UPGRADE_IMAGE_TYPE    0x1011
-#define OTA_UPGRADE_FILE_VERSION  0x01010100
+/* Per-board (Kconfig): the H2 and the C6 must never share an image type, or a coordinator
+ * would happily hand one board the other's image. */
+#define OTA_UPGRADE_IMAGE_TYPE    CONFIG_PLANT_PUMP_OTA_IMAGE_TYPE
+/* Bumped per release via Kconfig: a coordinator only offers an image whose fileVersion is
+ * higher than the one the device reports, so a hard-coded constant means "never update". */
+#define OTA_UPGRADE_FILE_VERSION  CONFIG_PLANT_PUMP_OTA_FILE_VERSION
 #define OTA_UPGRADE_HW_VERSION    0x0101
 #define OTA_UPGRADE_MAX_DATA_SIZE 223
 
@@ -242,7 +247,11 @@ static esp_zb_attribute_list_t *create_ota_cluster(void)
     esp_zb_attribute_list_t *ota = esp_zb_ota_cluster_create(&ota_cfg);
 
     esp_zb_zcl_ota_upgrade_client_variable_t var = {
-        .timer_query   = ESP_ZB_ZCL_OTA_UPGRADE_QUERY_TIMER_COUNT_DEF,
+        /* Minutes. NOT the ZCL default of 24 h: after a NO_IMAGE_AVAILABLE reply the client
+         * ignores further Image Notify commands until this interval elapses, and Z2M's
+         * "check for update" always answers NO_IMAGE_AVAILABLE — so the default would let one
+         * check silence the device for a day. See CONFIG_PLANT_PUMP_OTA_QUERY_INTERVAL_MIN. */
+        .timer_query   = CONFIG_PLANT_PUMP_OTA_QUERY_INTERVAL_MIN,
         .hw_version    = OTA_UPGRADE_HW_VERSION,
         .max_data_size = OTA_UPGRADE_MAX_DATA_SIZE,
     };
@@ -683,6 +692,61 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
 static const esp_partition_t *s_ota_part = NULL;
 static esp_ota_handle_t       s_ota_handle = 0;
 
+static esp_timer_handle_t s_ota_stall_wd = NULL;
+
+/* ZBOSS hands us the file with the 56-byte OTA header already stripped — but NOT the
+ * sub-element prologue. The first six bytes of the first RECEIVE are the ZCL tag id and tag
+ * length; the ESP application image starts only after them. Feeding those six bytes to
+ * esp_ota_write() makes it reject the image outright:
+ *
+ *     E esp_ota_ops: OTA image has invalid magic byte (expected 0xE9, saw 0x00)
+ *
+ * (0x00 being the low byte of tag id 0x0000 — measured on esp-zigbee-lib 1.6.x, not guessed.)
+ * Removing the sub-element from the .ota file instead would be the wrong fix: the file would
+ * no longer be a valid ZCL OTA image and the coordinator's own parser would reject it. So
+ * parse the prologue here, and write exactly the number of bytes it declares. */
+#define OTA_SUBELEMENT_PROLOGUE 6
+#define OTA_TAG_UPGRADE_IMAGE   0x0000
+
+static uint8_t  s_ota_pro[OTA_SUBELEMENT_PROLOGUE];
+static uint8_t  s_ota_pro_len   = 0;
+static uint32_t s_ota_remaining = 0;
+
+/* Give the pump back if a download dies without the coordinator telling us. Only touches the
+ * lock: the OTA handle is closed from the Zigbee task (the next START), because the esp_timer
+ * task's stack is not sized for flash work. */
+static void ota_stall_cb(void *arg)
+{
+    (void)arg;
+    if (pp_pump_is_inhibited()) {
+        ESP_LOGW(TAG, "OTA stalled — releasing the pump lock");
+        pp_event_log_add(EVT_OTA, PP_OTA_EVT_STALLED);
+        pp_pump_inhibit(false, "ota");
+    }
+}
+
+/* (Re)arm the stall watchdog — every received block counts as progress. */
+static void ota_stall_rearm(void)
+{
+    if (!s_ota_stall_wd) {
+        const esp_timer_create_args_t args = {.callback = ota_stall_cb, .name = "ota_stall"};
+        if (esp_timer_create(&args, &s_ota_stall_wd) != ESP_OK) return;
+    }
+    esp_timer_stop(s_ota_stall_wd);      /* ESP_ERR_INVALID_STATE if idle — don't care */
+    esp_timer_start_once(s_ota_stall_wd,
+                         (uint64_t)CONFIG_PLANT_PUMP_OTA_STALL_TIMEOUT_S * 1000000ULL);
+}
+
+/* Release everything a failed or finished download was holding. */
+static void ota_release(uint16_t why)
+{
+    if (s_ota_stall_wd) esp_timer_stop(s_ota_stall_wd);
+    if (s_ota_handle) { esp_ota_abort(s_ota_handle); s_ota_handle = 0; }
+    s_ota_part = NULL;
+    if (why) pp_event_log_add(EVT_OTA, why);
+    pp_pump_inhibit(false, "ota");
+}
+
 static esp_err_t on_ota_value(const esp_zb_zcl_ota_upgrade_value_message_t *msg)
 {
     ESP_RETURN_ON_FALSE(msg, ESP_FAIL, TAG, "empty ota msg");
@@ -692,25 +756,89 @@ static esp_err_t on_ota_value(const esp_zb_zcl_ota_upgrade_value_message_t *msg)
     }
     switch (msg->upgrade_status) {
     case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_START:
+        /* Never take an image while water is flowing. The update lands via a reboot, and a
+         * reset leaves the relay's active-LOW line floating rather than driven off, so the
+         * pump could keep running across the restart. Refusing is kinder than cutting a
+         * watering cycle short — the coordinator can offer the image again in a moment. */
+        if (pp_pump_is_on()) {
+            ESP_LOGW(TAG, "OTA refused: pump is running");
+            pp_event_log_add(EVT_OTA, PP_OTA_EVT_REFUSED);
+            return ESP_FAIL;
+        }
+        if (s_ota_handle) { esp_ota_abort(s_ota_handle); s_ota_handle = 0; }  /* stalled attempt */
+        s_ota_pro_len = 0; s_ota_remaining = 0;
         s_ota_part = esp_ota_get_next_update_partition(NULL);
         ESP_RETURN_ON_FALSE(s_ota_part, ESP_FAIL, TAG, "no OTA partition");
         ESP_RETURN_ON_ERROR(esp_ota_begin(s_ota_part, OTA_WITH_SEQUENTIAL_WRITES, &s_ota_handle), TAG, "ota_begin");
-        ESP_LOGI(TAG, "OTA start");
+        pp_pump_inhibit(true, "ota");
+        ota_stall_rearm();
+        pp_event_log_add(EVT_OTA, PP_OTA_EVT_START);
+        ESP_LOGI(TAG, "OTA start -> %s (pump locked)", s_ota_part->label);
         break;
     case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_RECEIVE:
         if (msg->payload_size && msg->payload) {
-            ESP_RETURN_ON_ERROR(esp_ota_write(s_ota_handle, msg->payload, msg->payload_size), TAG, "ota_write");
+            const uint8_t *p = (const uint8_t *)msg->payload;
+            size_t n = msg->payload_size;
+
+            /* Consume the sub-element prologue before anything reaches the flash. It can
+             * straddle two blocks, so keep partial state instead of assuming block 1 has it. */
+            if (s_ota_pro_len < OTA_SUBELEMENT_PROLOGUE) {
+                size_t want = OTA_SUBELEMENT_PROLOGUE - s_ota_pro_len;
+                size_t take = (n < want) ? n : want;
+                memcpy(s_ota_pro + s_ota_pro_len, p, take);
+                s_ota_pro_len = (uint8_t)(s_ota_pro_len + take);
+                p += take; n -= take;
+
+                if (s_ota_pro_len == OTA_SUBELEMENT_PROLOGUE) {
+                    uint16_t tag = (uint16_t)(s_ota_pro[0] | (s_ota_pro[1] << 8));
+                    s_ota_remaining = (uint32_t)s_ota_pro[2] | ((uint32_t)s_ota_pro[3] << 8) |
+                                      ((uint32_t)s_ota_pro[4] << 16) | ((uint32_t)s_ota_pro[5] << 24);
+                    if (tag != OTA_TAG_UPGRADE_IMAGE || s_ota_remaining == 0) {
+                        ESP_LOGE(TAG, "OTA sub-element is not an upgrade image (tag 0x%04x, %lu bytes)",
+                                 tag, (unsigned long)s_ota_remaining);
+                        ota_release(PP_OTA_EVT_ABORTED);
+                        return ESP_ERR_INVALID_ARG;
+                    }
+                    ESP_LOGI(TAG, "OTA image: %lu bytes", (unsigned long)s_ota_remaining);
+                }
+            }
+            if (n > s_ota_remaining) n = s_ota_remaining;   /* ignore any trailing sub-element */
+            if (n) {
+                esp_err_t err = esp_ota_write(s_ota_handle, p, n);
+                if (err != ESP_OK) {
+                    ESP_LOGE(TAG, "ota_write failed: %s", esp_err_to_name(err));
+                    ota_release(PP_OTA_EVT_ABORTED);
+                    return err;
+                }
+                s_ota_remaining -= n;
+            }
         }
+        ota_stall_rearm();
         break;
     case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_APPLY:
         ESP_LOGI(TAG, "OTA apply");
         break;
-    case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_FINISH:
-        ESP_RETURN_ON_ERROR(esp_ota_end(s_ota_handle), TAG, "ota_end");
-        ESP_RETURN_ON_ERROR(esp_ota_set_boot_partition(s_ota_part), TAG, "set_boot");
-        ESP_LOGW(TAG, "OTA finished — rebooting into new image");
+    case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_ABORT:
+    case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_ERROR:
+        ESP_LOGW(TAG, "OTA aborted by the server — pump unlocked");
+        ota_release(PP_OTA_EVT_ABORTED);
+        break;
+    case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_FINISH: {
+        if (s_ota_stall_wd) esp_timer_stop(s_ota_stall_wd);
+        esp_err_t err = esp_ota_end(s_ota_handle);
+        s_ota_handle = 0;                         /* consumed either way */
+        if (err == ESP_OK) err = esp_ota_set_boot_partition(s_ota_part);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "OTA finish failed: %s", esp_err_to_name(err));
+            ota_release(PP_OTA_EVT_ABORTED);      /* keep running the image we have */
+            return err;
+        }
+        pp_event_log_add(EVT_OTA, PP_OTA_EVT_APPLYING);
+        pp_pump_set(false);                       /* belt and braces before the reboot */
+        ESP_LOGW(TAG, "OTA finished — rebooting into %s", s_ota_part->label);
         esp_restart();
         break;
+    }
     default:
         break;
     }
@@ -853,6 +981,13 @@ esp_err_t pp_zigbee_device_start(void)
     ESP_RETURN_ON_ERROR(esp_zb_platform_config(&config), TAG, "platform config");
     xTaskCreate(esp_zb_task, "zb_main", 8192, NULL, 5, NULL);
     return ESP_OK;
+}
+
+bool pp_zigbee_is_joined(void)
+{
+    /* s_stack_started is set from the commissioning handler on a successful rejoin or
+     * steering, and only then — so it doubles as "we are on a network". */
+    return s_stack_started;
 }
 
 void pp_zigbee_report_pump(bool on, uint8_t flags)

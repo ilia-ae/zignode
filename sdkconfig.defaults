@@ -45,6 +45,11 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 #      AR2025-002. On v5.4.1+ the default rev range (min v0.0, max v1.99) boots v1.2 as-is
 #      and stays compatible with older H2 silicon. ----
 
-# ---- Bootloader: app rollback OFF for first bring-up (re-enable once OTA is exercised;
-#      with only ota_0 flashed, a pre-mark_valid crash would roll back to an empty slot). ----
-# CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE is not set
+# ---- Bootloader: app rollback ON. An OTA image boots in PENDING_VERIFY and is reverted on
+#      the next reboot unless it confirms itself; components/plant_pump/src/ota_guard.c does
+#      that only after the pump is parked and Zigbee has joined.
+#      The old worry here was "with only ota_0 flashed, a crash rolls back to an empty slot".
+#      It does not apply: ota_data_initial.bin leaves the state UNDEFINED, not PENDING_VERIFY,
+#      so a serial-flashed image is never a rollback candidate — only OTA-installed ones are,
+#      and their fallback slot is the image they replaced. ----
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

@@ -31,6 +31,8 @@ static esp_timer_handle_t  s_maxrun_timer;
 static pump_mode_t s_mode          = DEFAULT_PUMP_MODE;
 static bool        s_on            = false;
 static bool        s_run_permitted = true;
+static bool        s_inhibited     = false;          /* maintenance lock (OTA download)  */
+static const char *s_inhibit_why   = NULL;
 static uint16_t    s_max_runtime_s = DEFAULT_MAX_RUNTIME_S;
 static uint16_t    s_min_off_time  = DEFAULT_MIN_OFF_TIME_S;
 static uint8_t     s_flags         = 0;
@@ -106,6 +108,12 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
     if (on) {
         if (s_on) return ESP_OK;                       /* already running — keep the armed timer */
 
+        /* maintenance lock (OTA in progress) — outranks everything, manual included */
+        if (s_inhibited) {
+            s_flags |= PUMP_FLAG_INHIBITED;
+            ESP_LOGW(TAG, "start refused: locked for %s", s_inhibit_why ? s_inhibit_why : "maintenance");
+            return ESP_ERR_INVALID_STATE;
+        }
         /* dry-run / water-available gate (always enforced — never pump dry) */
         if (!s_run_permitted) {
             s_flags |= PUMP_FLAG_DRYRUN_BLOCK;
@@ -334,6 +342,35 @@ void pp_pump_set_run_permitted(bool permitted, bool force_off)
     UNLOCK();
 
     if (fire && cb) cb(on, fl);
+}
+
+void pp_pump_inhibit(bool inhibit, const char *why)
+{
+    bool on = false; uint8_t fl = 0; pump_state_cb_t cb = NULL;
+
+    LOCK();
+    bool changed  = (s_inhibited != inhibit);
+    s_inhibited   = inhibit;
+    s_inhibit_why = inhibit ? why : NULL;
+    if (inhibit) s_flags |= PUMP_FLAG_INHIBITED;
+    else         s_flags &= ~PUMP_FLAG_INHIBITED;
+    on = s_on; fl = s_flags; cb = s_cb;
+    UNLOCK();
+
+    /* Unlocking is intentionally idempotent — both the error path and the coordinator's abort
+     * release the lock — so only report when it actually changed. Reporting matters: without
+     * it, status_flags in Home Assistant reads 0 for the whole download, because the flags are
+     * only pushed on an ON/OFF transition and a lock is neither. */
+    if (changed) {
+        ESP_LOGW(TAG, "%s for %s", inhibit ? "locked" : "unlocked", why ? why : "maintenance");
+        if (cb) cb(on, fl);
+    }
+}
+
+bool pp_pump_is_inhibited(void)
+{
+    LOCK(); bool v = s_inhibited; UNLOCK();
+    return v;
 }
 
 void pp_pump_register_state_cb(pump_state_cb_t cb)

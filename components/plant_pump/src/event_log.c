@@ -65,6 +65,7 @@ static const char *type_name(uint8_t t)
     case EVT_IR_SENT:       return "IR_SENT";
     case EVT_FACTORY_RESET: return "FACTORY_RESET";
     case EVT_FAULT:         return "FAULT";
+    case EVT_OTA:           return "OTA";
     default:                return "?";
     }
 }
