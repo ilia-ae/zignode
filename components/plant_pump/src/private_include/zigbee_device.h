@@ -40,6 +40,56 @@
 #define ATTR_EVTLOG_ENTRY     0x000D  /* u32, RO: (type<<24)|(boot<<16)|arg of the selected event */
 #define ATTR_EVTLOG_TIME      0x000E  /* u32, RO: uptime_s of the selected event */
 
+/* ---- watering engine: moisture ingest + diagnostics (0x0010..) ----
+ * 0x000F is deliberately left as a gap between the v1 attributes and the engine block. */
+#define ATTR_EXT_MOISTURE     0x0010  /* u8, RW: HA writes 0..100, or 0xFF = invalidate  */
+#define ATTR_MOIST_AGE_MIN    0x0011  /* u8, RO: age of the effective value; 0xFF = none */
+#define ATTR_MOIST_EFFECTIVE  0x0012  /* u8, RO: what the engine would use; 0xFF = none  */
+#define ATTR_MOIST_SOURCE     0x0013  /* u8, RO: 0=local ADC, 1=HA write, 2=bound sensor */
+#define ATTR_ENGINE_STATE     0x0014  /* u8, RO: pp_we_state_t                           */
+#define ATTR_ENGINE_VETO      0x0015  /* u8, RO: why nothing happened (pp_we_veto_t)     */
+#define ATTR_TODAY_RUN_S      0x0016  /* u16, RO: automation pump-seconds used today     */
+#define ATTR_TODAY_RUNS       0x0017  /* u8, RO: automation cycles started today         */
+
+/* ---- watering program: global limits (0x0020..) ---- */
+#define ATTR_DAILY_BUDGET_S   0x0020  /* u16, RW */
+#define ATTR_DAILY_MAX_RUNS   0x0021  /* u8,  RW */
+#define ATTR_GLOBAL_MIN_GAP   0x0022  /* u16, RW: minutes between ANY two auto cycles    */
+#define ATTR_MOIST_MAX_AGE    0x0023  /* u16, RW: minutes before a reading is stale      */
+#define ATTR_ACTIVE_PROFILE   0x0024  /* u8,  RW: 0..3                                   */
+#define ATTR_PROGRAM_FLAGS    0x0025  /* u8,  RW: bit0 = ALLOW_NO_MOISTURE (fail-open!)  */
+#define ATTR_BOOT_GRACE_S     0x0026  /* u16, RW */
+#define ATTR_PROGRAM_SERIAL   0x0027  /* u32, RO: ++ on every accepted program write     */
+
+/* ---- rule editor: a CURSOR over the rule table (0x0030..) ----
+ * Write rule_select = i to load rule i into a STAGING copy (all fields below refresh to
+ * its values). Field writes mutate staging only — the live program and the running engine
+ * are untouched. Write rule_commit = 1 to validate + store, 2 to discard, 3 to clear the
+ * slot. Without staging, a 20-attribute edit would let the engine act on a half-written
+ * rule. Same cursor idea as the event log, but writable, hence the explicit commit. */
+#define ATTR_RULE_SELECT      0x0030  /* u8,  RW: which rule the fields below refer to   */
+#define ATTR_RULE_ENABLED     0x0031  /* u8,  RW */
+#define ATTR_RULE_TRIGGER     0x0032  /* u8,  RW: 0=off 1=time-of-day 2=every-N 3=moist 4=on-demand */
+#define ATTR_RULE_ACTION      0x0033  /* u8,  RW: 0=none 1=pulse 2=soak */
+#define ATTR_RULE_PROFILES    0x0034  /* u8,  RW: profile bitmask */
+#define ATTR_RULE_TOD_MIN     0x0035  /* u16, RW: local minutes past midnight */
+#define ATTR_RULE_DOW_MASK    0x0036  /* u8,  RW: bit0=Mon .. bit6=Sun */
+#define ATTR_RULE_EVERY_MIN   0x0037  /* u16, RW */
+#define ATTR_RULE_MIN_GAP_MIN 0x0038  /* u16, RW */
+#define ATTR_RULE_BUDGET_S    0x0039  /* u16, RW */
+#define ATTR_RULE_COND_FLAGS  0x003A  /* u8,  RW: PP_WP_COND_* bitmask */
+#define ATTR_RULE_MOIST_BELOW 0x003B  /* u8,  RW: start below this soil % */
+#define ATTR_RULE_MOIST_STOP  0x003C  /* u8,  RW: stop above this soil % (100 = no target) */
+#define ATTR_RULE_PULSE_S     0x003D  /* u16, RW */
+#define ATTR_RULE_SOAK_S      0x003E  /* u16, RW */
+#define ATTR_RULE_MAX_PULSES  0x003F  /* u8,  RW */
+#define ATTR_RULE_COMMIT      0x0040  /* u8,  W : 1=commit, 2=discard, 3=clear the slot   */
+#define ATTR_RULE_VALID       0x0041  /* u8,  RO: 0 = ok, else the validator's reason     */
+#define ATTR_RUN_RULE_NOW     0x0042  /* u8,  W : run rule i now (gates still apply); 0xFF = abort */
+
+/* Mirror the engine's live state into the read-only 0xFC00 diagnostics attributes. */
+void pp_zigbee_report_engine(void);
+
 /* Start the Zigbee task (creates endpoints, registers handlers, starts the stack). */
 esp_err_t pp_zigbee_device_start(void);
 

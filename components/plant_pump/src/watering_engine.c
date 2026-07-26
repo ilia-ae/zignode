@@ -19,6 +19,7 @@
 #include "moisture.h"
 #include "event_log.h"
 #include "pp_notify.h"
+#include "zigbee_device.h"
 #include "app_config.h"
 
 #include <string.h>
@@ -460,6 +461,10 @@ static void tick(void)
 #endif
 
     st_roll_day_if_due();
+
+    /* keep HA's diagnostics live: effective moisture + age + source, engine state,
+     * last veto, today's usage, program serial */
+    pp_zigbee_report_engine();
 
     /* 3. ownership: never fight a run we do not own */
     bool on = pp_pump_is_on();

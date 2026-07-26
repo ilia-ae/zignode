@@ -15,6 +15,7 @@
 #include "app_config.h"
 #include "pump_control.h"
 #include "watering_engine.h"
+#include "watering_program.h"
 #include "moisture.h"
 #include "nvs_store.h"
 #include "status_led.h"
@@ -167,6 +168,50 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
     u8  = (uint8_t)pp_g_settings.mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IR_NEC,           ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
+    /* ---- watering engine + programmable rules ---- */
+    {
+        pp_wp_program_t pr; pp_wp_get(&pr);
+        u8  = 0xFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EXT_MOISTURE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = 0xFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_AGE_MIN,   ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+        u8  = 0xFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_EFFECTIVE, ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+        u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_SOURCE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+        u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENGINE_STATE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+        u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENGINE_VETO,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+        u16 = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TODAY_RUN_S,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+        u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TODAY_RUNS,      ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+
+        u16 = pr.daily_budget_s;     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_DAILY_BUDGET_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u8  = pr.daily_max_runs;     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_DAILY_MAX_RUNS, ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u16 = pr.global_min_gap_min; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_GLOBAL_MIN_GAP, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u16 = pr.moist_max_age_min;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_MAX_AGE,  ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u8  = pr.active_profile;     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ACTIVE_PROFILE, ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = pr.flags;              esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PROGRAM_FLAGS,  ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u16 = pr.boot_grace_s;       esp_zb_custom_cluster_add_custom_attr(cl, ATTR_BOOT_GRACE_S,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u32 = 0;                     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PROGRAM_SERIAL, ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+
+        /* rule editor: staging fields, seeded from rule 0 */
+        const pp_wp_rule_t *r0 = &pr.rule[0];
+        u8  = 0;                  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_SELECT,      ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = r0->enabled;        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_ENABLED,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = r0->trigger;        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_TRIGGER,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = r0->action;         esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_ACTION,      ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = r0->profile_mask;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_PROFILES,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u16 = r0->tod_min;        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_TOD_MIN,     ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u8  = r0->dow_mask;       esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_DOW_MASK,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u16 = r0->every_min;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_EVERY_MIN,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u16 = r0->min_gap_min;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_MIN_GAP_MIN, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u16 = r0->budget_s;       esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_BUDGET_S,    ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u8  = r0->cond_flags;     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_COND_FLAGS,  ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = r0->moist_below_pct;esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_MOIST_BELOW, ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = r0->moist_stop_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_MOIST_STOP,  ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u16 = r0->pulse_s;        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_PULSE_S,     ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u16 = r0->soak_s;         esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_SOAK_S,      ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+        u8  = r0->max_pulses;     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_MAX_PULSES,  ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = 0;                  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_COMMIT,      ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u8  = 0;                  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_VALID,       ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+        u8  = 0xFF;               esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RUN_RULE_NOW,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+    }
+
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_SELECT,    ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
@@ -384,6 +429,79 @@ static void configure_reporting(void)
 /* ---------------------------------------------------------------------------
  * Incoming attribute writes (On/Off commands + custom config)
  * ------------------------------------------------------------------------- */
+/* ================= rule editor: staging + commit =================================
+ * Field writes land in this RAM copy, never in the live program: a 20-attribute edit
+ * must not let the engine act on a half-written rule. rule_commit applies it. */
+static pp_wp_rule_t s_stage;
+static uint8_t      s_stage_idx;
+
+/* Push the staging copy out to the cursor attributes so a reader sees what it edits. */
+static void zb_stage_publish(void)
+{
+    const uint8_t role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE;
+    uint8_t  u8;  uint16_t u16;
+#define SETA(id, var) esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, (id), &(var), false)
+    u8 = s_stage_idx;            SETA(ATTR_RULE_SELECT, u8);
+    u8 = s_stage.enabled;        SETA(ATTR_RULE_ENABLED, u8);
+    u8 = s_stage.trigger;        SETA(ATTR_RULE_TRIGGER, u8);
+    u8 = s_stage.action;         SETA(ATTR_RULE_ACTION, u8);
+    u8 = s_stage.profile_mask;   SETA(ATTR_RULE_PROFILES, u8);
+    u16 = s_stage.tod_min;       SETA(ATTR_RULE_TOD_MIN, u16);
+    u8 = s_stage.dow_mask;       SETA(ATTR_RULE_DOW_MASK, u8);
+    u16 = s_stage.every_min;     SETA(ATTR_RULE_EVERY_MIN, u16);
+    u16 = s_stage.min_gap_min;   SETA(ATTR_RULE_MIN_GAP_MIN, u16);
+    u16 = s_stage.budget_s;      SETA(ATTR_RULE_BUDGET_S, u16);
+    u8 = s_stage.cond_flags;     SETA(ATTR_RULE_COND_FLAGS, u8);
+    u8 = s_stage.moist_below_pct;SETA(ATTR_RULE_MOIST_BELOW, u8);
+    u8 = s_stage.moist_stop_pct; SETA(ATTR_RULE_MOIST_STOP, u8);
+    u16 = s_stage.pulse_s;       SETA(ATTR_RULE_PULSE_S, u16);
+    u16 = s_stage.soak_s;        SETA(ATTR_RULE_SOAK_S, u16);
+    u8 = s_stage.max_pulses;     SETA(ATTR_RULE_MAX_PULSES, u8);
+    u8 = (uint8_t)pp_wp_validate_rule(&s_stage);  SETA(ATTR_RULE_VALID, u8);
+#undef SETA
+}
+
+/* Mirror the program serial immediately after an accepted write. The tick refreshes it too, but
+ * five seconds later — and program_serial is exactly the attribute a HA script polls to confirm
+ * "my edit landed". Sets the attribute directly on purpose: the action handler already runs in
+ * the Zigbee stack task, so pp_zigbee_report_engine()'s esp_zb_lock_acquire() would self-block. */
+static void zb_publish_serial(void)
+{
+    uint32_t s = pp_wp_serial();
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+                                 ATTR_PROGRAM_SERIAL, &s, false);
+}
+
+static void zb_stage_load(uint8_t idx)
+{
+    if (idx >= PP_WP_MAX_RULES) idx = 0;
+    s_stage_idx = idx;
+    if (pp_wp_rule_get(idx, &s_stage) != ESP_OK) memset(&s_stage, 0, sizeof(s_stage));
+    zb_stage_publish();
+}
+
+/* Mirror engine + program state into the read-only attributes (called from the tick's
+ * report path and after any program write). */
+void pp_zigbee_report_engine(void)
+{
+    if (!s_stack_started) return;
+    const uint8_t role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE;
+    uint8_t age = 0xFF; pp_msrc_t src = PP_MSRC_LOCAL_ADC;
+    int eff = pp_we_effective_moisture(&age, &src);
+    uint8_t u8; uint16_t u16; uint32_t u32;
+    esp_zb_lock_acquire(portMAX_DELAY);
+    u8 = (eff < 0) ? 0xFF : (uint8_t)eff;
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_MOIST_EFFECTIVE, &u8, false);
+    u8 = age;   esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_MOIST_AGE_MIN, &u8, false);
+    u8 = (uint8_t)src; esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_MOIST_SOURCE, &u8, false);
+    u8 = (uint8_t)pp_we_state();     esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_ENGINE_STATE, &u8, false);
+    u8 = (uint8_t)pp_we_last_veto(); esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_ENGINE_VETO, &u8, false);
+    u16 = pp_we_today_run_s();       esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_TODAY_RUN_S, &u16, false);
+    u8 = pp_we_today_runs();         esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_TODAY_RUNS, &u8, false);
+    u32 = pp_wp_serial();            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_PROGRAM_SERIAL, &u32, false);
+    esp_zb_lock_release();
+}
+
 static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
 {
     ESP_RETURN_ON_FALSE(msg, ESP_FAIL, TAG, "empty set-attr msg");
@@ -452,6 +570,86 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             return ESP_OK;                      /* transient action — do not persist */
         }
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
+        /* ---- watering engine: external moisture + program globals ---- */
+        case ATTR_EXT_MOISTURE: {
+            uint8_t v = *(uint8_t *)val;
+            /* 0xFF (or anything > 100) invalidates the source. HA MUST send 0xFF when its
+             * sensor is unavailable — sending 0 would read as bone dry and water. */
+            pp_we_publish_moisture(PP_MSRC_EXT_WRITE, (v > 100) ? -1 : (int)v);
+            return ESP_OK;                       /* transient reading — not persisted */
+        }
+        case ATTR_DAILY_BUDGET_S: case ATTR_DAILY_MAX_RUNS: case ATTR_GLOBAL_MIN_GAP:
+        case ATTR_MOIST_MAX_AGE:  case ATTR_ACTIVE_PROFILE: case ATTR_PROGRAM_FLAGS:
+        case ATTR_BOOT_GRACE_S: {
+            pp_wp_program_t pr; pp_wp_get(&pr);
+            switch (attr) {
+            case ATTR_DAILY_BUDGET_S: pr.daily_budget_s     = *(uint16_t *)val; break;
+            case ATTR_DAILY_MAX_RUNS: pr.daily_max_runs      = *(uint8_t  *)val; break;
+            case ATTR_GLOBAL_MIN_GAP: pr.global_min_gap_min  = *(uint16_t *)val; break;
+            case ATTR_MOIST_MAX_AGE:  pr.moist_max_age_min   = *(uint16_t *)val; break;
+            case ATTR_ACTIVE_PROFILE: pr.active_profile      = *(uint8_t  *)val; break;
+            case ATTR_PROGRAM_FLAGS:  pr.flags               = *(uint8_t  *)val; break;
+            case ATTR_BOOT_GRACE_S:   pr.boot_grace_s        = *(uint16_t *)val; break;
+            default: break;
+            }
+            uint8_t bad = 0xFF;
+            esp_err_t r = pp_wp_put(&pr, &bad);
+            if (r != ESP_OK) ESP_LOGW(TAG, "program write 0x%04x rejected", attr);
+            else zb_publish_serial();
+            return r;
+        }
+
+        /* ---- rule editor ---- */
+        case ATTR_RULE_SELECT:
+            zb_stage_load(*(uint8_t *)val);
+            return ESP_OK;
+        case ATTR_RULE_ENABLED:     s_stage.enabled         = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_TRIGGER:     s_stage.trigger         = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_ACTION:      s_stage.action          = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_PROFILES:    s_stage.profile_mask    = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_TOD_MIN:     s_stage.tod_min         = *(uint16_t *)val; goto stage_touched;
+        case ATTR_RULE_DOW_MASK:    s_stage.dow_mask        = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_EVERY_MIN:   s_stage.every_min       = *(uint16_t *)val; goto stage_touched;
+        case ATTR_RULE_MIN_GAP_MIN: s_stage.min_gap_min     = *(uint16_t *)val; goto stage_touched;
+        case ATTR_RULE_BUDGET_S:    s_stage.budget_s        = *(uint16_t *)val; goto stage_touched;
+        case ATTR_RULE_COND_FLAGS:  s_stage.cond_flags      = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_MOIST_BELOW: s_stage.moist_below_pct = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_MOIST_STOP:  s_stage.moist_stop_pct  = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_PULSE_S:     s_stage.pulse_s         = *(uint16_t *)val; goto stage_touched;
+        case ATTR_RULE_SOAK_S:      s_stage.soak_s          = *(uint16_t *)val; goto stage_touched;
+        case ATTR_RULE_MAX_PULSES:  s_stage.max_pulses      = *(uint8_t  *)val; goto stage_touched;
+        stage_touched: {
+            /* publish the validator verdict so HA can show it BEFORE committing */
+            uint8_t v = (uint8_t)pp_wp_validate_rule(&s_stage);
+            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID,
+                                         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_RULE_VALID, &v, false);
+            return ESP_OK;                        /* staging only — engine untouched */
+        }
+        case ATTR_RULE_COMMIT: {
+            uint8_t op = *(uint8_t *)val;
+            if (op == 2) { zb_stage_load(s_stage_idx); return ESP_OK; }          /* discard */
+            if (op == 3) {                                                       /* delete  */
+                /* Blank the editor AND store it, so "clear the slot" really deletes the rule
+                 * instead of only emptying the staging copy. An all-zero rule is valid by
+                 * definition (disabled + no action), so this cannot be rejected. */
+                memset(&s_stage, 0, sizeof(s_stage));
+                s_stage.moist_stop_pct = 100; s_stage.tod_catchup_min = 30;
+                zb_stage_publish();
+            }
+            if (op != 1 && op != 3) return ESP_OK;
+            esp_err_t r = pp_wp_rule_put(s_stage_idx, &s_stage);
+            uint8_t v = (r == ESP_OK) ? 0 : (uint8_t)pp_wp_validate_rule(&s_stage);
+            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID,
+                                         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_RULE_VALID, &v, false);
+            if (r == ESP_OK) {
+                pp_event_log_add(EVT_MODE_CHANGE, (uint16_t)(0x4000 | s_stage_idx));
+                zb_publish_serial();
+            }
+            return r;
+        }
+        case ATTR_RUN_RULE_NOW:
+            return pp_we_run_rule_now(*(uint8_t *)val);
+
         case ATTR_EVTLOG_SELECT: {
             uint16_t idx = *(uint16_t *)val;
             event_rec_t r;
@@ -519,6 +717,7 @@ static esp_err_t on_ota_value(const esp_zb_zcl_ota_upgrade_value_message_t *msg)
     return ESP_OK;
 }
 #endif /* CONFIG_PLANT_PUMP_ENABLE_OTA */
+
 
 static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id, const void *message)
 {
