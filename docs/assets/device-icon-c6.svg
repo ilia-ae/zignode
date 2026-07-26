@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT / Copyright (c) 2026 Ilia Arestov -->
+<!-- Plant Pump on Seeed XIAO ESP32-C6 — Zigbee2MQTT / Home Assistant device icon.
+     Same plant-and-drop mark as device-icon.svg so the two boards read as one product;
+     the card is blue instead of green, and carries a small "C6" tag, so a device list
+     holding both boards can be told apart at a glance without reading the names. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f7fd6"/>
+      <stop offset="1" stop-color="#164a86"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a8e2ff"/>
+      <stop offset="1" stop-color="#2b9be6"/>
+    </linearGradient>
+    <linearGradient id="pot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f4a15a"/>
+      <stop offset="1" stop-color="#d8813a"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7ddf9a"/>
+      <stop offset="1" stop-color="#34b36a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- card -->
+  <rect x="0" y="0" width="512" height="512" rx="96" fill="url(#bg)"/>
+  <rect x="0" y="0" width="512" height="512" rx="96" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="4"/>
+
+  <!-- soil line / ground -->
+  <ellipse cx="256" cy="392" rx="150" ry="20" fill="#000000" opacity="0.12"/>
+
+  <!-- pot -->
+  <path d="M176 356 h160 l-22 92 a14 14 0 0 1 -14 11 h-88 a14 14 0 0 1 -14 -11 z" fill="url(#pot)"/>
+  <rect x="166" y="336" width="180" height="30" rx="10" fill="#ffb877"/>
+  <rect x="166" y="336" width="180" height="30" rx="10" fill="#000000" opacity="0.06"/>
+
+  <!-- stem -->
+  <path d="M256 336 C 252 296 252 262 256 232" fill="none" stroke="#2f9e5f" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- leaves -->
+  <path d="M256 300 C 214 300 188 274 184 236 C 226 232 258 256 256 300 Z" fill="url(#leaf)"/>
+  <path d="M256 286 C 298 286 326 258 330 218 C 286 216 256 242 256 286 Z" fill="url(#leaf)"/>
+  <path d="M256 250 C 234 222 236 186 262 160 C 288 186 288 222 256 250 Z" fill="url(#leaf)"/>
+  <!-- leaf veins -->
+  <path d="M256 300 C 232 288 210 268 194 244" fill="none" stroke="#1f7a45" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+  <path d="M256 286 C 282 274 304 256 320 232" fill="none" stroke="#1f7a45" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- water drop (the pump's job) -->
+  <path d="M368 92 C 402 138 418 166 418 196 a50 50 0 0 1 -100 0 C 318 166 334 138 368 92 Z" fill="url(#drop)"/>
+  <path d="M352 176 a18 18 0 0 0 14 26" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" opacity="0.75"/>
+
+  <!-- small falling droplets toward the plant -->
+  <circle cx="316" cy="250" r="7" fill="#bfe8ff"/>
+  <circle cx="300" cy="286" r="5" fill="#bfe8ff"/>
+
+  <!-- board tag: which silicon this one is -->
+  <rect x="58" y="66" width="128" height="58" rx="18" fill="#ffffff" opacity="0.16"/>
+  <text x="122" y="107" font-family="Helvetica, Arial, sans-serif" font-size="40"
+        font-weight="700" fill="#ffffff" text-anchor="middle" letter-spacing="2">C6</text>
+</svg>
