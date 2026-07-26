@@ -16,6 +16,7 @@
  */
 #include "status_led.h"
 #include "board_pins.h"
+#include "pp_internal.h"
 
 #include "driver/gpio.h"
 #include "esp_log.h"

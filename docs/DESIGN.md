@@ -131,10 +131,10 @@ interval-based auto-watering; wall-clock schedules are done in Home Assistant
 
 ### Event log (module `event_log.[ch]`)
 
-A bounded, wear-safe **persistent event ring** (`CONFIG_PUMP_ENABLE_EVENTLOG`,
+A bounded, wear-safe **persistent event ring** (`CONFIG_PLANT_PUMP_ENABLE_EVENTLOG`,
 default y). Records live in a **dedicated `evtlog` NVS partition** (32 KB, separate
 from settings/network storage so logging can never wear those out — see the
-partition list below). Capacity is fixed (`CONFIG_PUMP_EVENTLOG_CAPACITY`, default
+partition list below). Capacity is fixed (`CONFIG_PLANT_PUMP_EVENTLOG_CAPACITY`, default
 **256** events × **8 bytes** each); the ring **wraps around** (oldest overwritten) so
 it **can never fill up**, and flash writes are **debounced** so a burst of events
 costs at most one write — a dedicated partition + debouncing means it **can't wear

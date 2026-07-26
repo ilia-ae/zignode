@@ -85,12 +85,12 @@ across reboots and power-cycles.
   the serial console at every boot** and is **readable over Zigbee** via a cursor on the
   `0xFC00` config cluster: `0x000B evtlog_count` (u16, R/O), `0x000C evtlog_select` (u16, R/W —
   write index `i`, 0 = oldest), `0x000D evtlog_entry` (u32, R/O = `(type<<24)|(boot<<16)|arg`),
-  `0x000E evtlog_time` (u32, R/O = `uptime_s`). Enabled by `CONFIG_PUMP_ENABLE_EVENTLOG`
-  (default y); capacity via `CONFIG_PUMP_EVENTLOG_CAPACITY` (default 256).
+  `0x000E evtlog_time` (u32, R/O = `uptime_s`). Enabled by `CONFIG_PLANT_PUMP_ENABLE_EVENTLOG`
+  (default y); capacity via `CONFIG_PLANT_PUMP_EVENTLOG_CAPACITY` (default 256).
 - **IR NEC transmitter** on the on-board IR LED (GPIO3): new `ir_blaster` module (RMT +
   NEC encoder, vendored from the Apache-2.0 esp-idf `ir_nec_transceiver` example). Send a
   frame by writing config-cluster attr `0x000A ir_nec` (u32 = `(address << 16) | command`);
-  `ir_send_raw()` is also available. Enabled by `CONFIG_PUMP_ENABLE_IR` (default y).
+  `ir_send_raw()` is also available. Enabled by `CONFIG_PLANT_PUMP_ENABLE_IR` (default y).
 
 ### Changed
 - **Pump drive is now 3-way — default BOTH.** `PUMP_MODE_BOTH` drives G1+G2 together so
@@ -126,7 +126,7 @@ across reboots and power-cycles.
   value handler on `info.status == SUCCESS`.
 - `pump_run_for()` on an already-running pump now re-arms the max-runtime watchdog;
   a failed watchdog-arm now fails safe (drives the pump OFF).
-- Misc: guard the `0xFC00` cluster behind `CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER`,
+- Misc: guard the `0xFC00` cluster behind `CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER`,
   persist the button's auto-water toggle, add an NVS write mutex, remove dead Kconfig
   options, `#include "esp_system.h"`.
 

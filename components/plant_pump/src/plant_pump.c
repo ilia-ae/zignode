@@ -12,6 +12,7 @@
 #include "plant_pump.h"
 
 #include "sdkconfig.h"
+#include "pp_internal.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 
@@ -140,7 +141,7 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
     status_led_set(LED_STATE_BOOT);
 
     /* 5. Soil-moisture sensor on the Grove pin the active mode doesn't drive. */
-#if CONFIG_PUMP_ENABLE_MOISTURE
+#if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
     if (g_settings.moisture_enabled) {
         moisture_set_calibration(g_settings.moist_raw_air, g_settings.moist_raw_water);
         moisture_set_enabled(true);
@@ -153,7 +154,7 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
 
     /* 6. Interval auto-watering loop (also does periodic moisture read + reporting +
      *    dry-run gating; the pump can only ever run through pump_run_for()). */
-#if CONFIG_PUMP_ENABLE_SCHEDULER
+#if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
     TRY(scheduler_init(), "scheduler");
     scheduler_set_interval_s(g_settings.auto_interval_s);
     scheduler_set_duration_s(g_settings.auto_duration_s);
@@ -166,7 +167,7 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
     TRY(button_init(), "button");
 
     /* 7b. IR transmitter (optional; on-board IR LED, GPIO3). */
-#if CONFIG_PUMP_ENABLE_IR
+#if CONFIG_PLANT_PUMP_ENABLE_IR
     TRY(ir_blaster_init(), "ir");
 #endif
 

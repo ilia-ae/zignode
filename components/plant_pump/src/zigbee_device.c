@@ -24,6 +24,7 @@
 #include <string.h>
 #include <inttypes.h>
 #include "sdkconfig.h"
+#include "pp_internal.h"
 #include "esp_log.h"
 #include "esp_check.h"
 #include "nvs_flash.h"
@@ -38,7 +39,7 @@
 #include "zdo/esp_zigbee_zdo_common.h" /* ESP_ZB_ZDO_BIND_DST_ADDR_MODE_64_BIT_EXTENDED */
 #include "ha/esp_zigbee_ha_standard.h"
 
-#if CONFIG_PUMP_ENABLE_OTA
+#if CONFIG_PLANT_PUMP_ENABLE_OTA
 #include "esp_ota_ops.h"
 #include "esp_app_format.h"
 #endif
@@ -112,11 +113,11 @@ static const char *TAG = "zb";
 #define ESP_ZB_PRIMARY_CHANNEL_MASK  ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK
 #endif
 
-/* Optionally pin network steering to ONE channel (CONFIG_PUMP_ZB_PRIMARY_CHANNEL = 11..26).
+/* Optionally pin network steering to ONE channel (CONFIG_PLANT_PUMP_ZB_PRIMARY_CHANNEL = 11..26).
  * ESP32-H2 all-channel scanning is unreliable when joining a busy network; pinning to the
  * coordinator's channel makes the join fast + deterministic. 0 (default) = scan all. */
-#if defined(CONFIG_PUMP_ZB_PRIMARY_CHANNEL) && (CONFIG_PUMP_ZB_PRIMARY_CHANNEL >= 11) && (CONFIG_PUMP_ZB_PRIMARY_CHANNEL <= 26)
-#define PUMP_CHANNEL_MASK  (1UL << (CONFIG_PUMP_ZB_PRIMARY_CHANNEL))
+#if defined(CONFIG_PLANT_PUMP_ZB_PRIMARY_CHANNEL) && (CONFIG_PLANT_PUMP_ZB_PRIMARY_CHANNEL >= 11) && (CONFIG_PLANT_PUMP_ZB_PRIMARY_CHANNEL <= 26)
+#define PUMP_CHANNEL_MASK  (1UL << (CONFIG_PLANT_PUMP_ZB_PRIMARY_CHANNEL))
 #else
 #define PUMP_CHANNEL_MASK  ESP_ZB_PRIMARY_CHANNEL_MASK
 #endif
@@ -126,8 +127,8 @@ static const char *TAG = "zb";
  * (ESP_FAIL)" without ever emitting an association request — so the coordinator sees
  * nothing. 0 = accept the best parent heard regardless of link quality. See Kconfig
  * PUMP_ZB_MIN_JOIN_LQI and esp-zigbee-sdk #363. */
-#ifndef CONFIG_PUMP_ZB_MIN_JOIN_LQI
-#define CONFIG_PUMP_ZB_MIN_JOIN_LQI  0
+#ifndef CONFIG_PLANT_PUMP_ZB_MIN_JOIN_LQI
+#define CONFIG_PLANT_PUMP_ZB_MIN_JOIN_LQI  0
 #endif
 
 static bool s_stack_started = false;
@@ -143,7 +144,7 @@ extern void zb_esp_trace_config(uint32_t trace_level, uint32_t trace_mask);
  * Endpoint / cluster construction
  * ------------------------------------------------------------------------- */
 
-#if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER
+#if CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER
 /* Custom config cluster 0xFC00 (plain custom cluster, no manufacturer framing). */
 static esp_zb_attribute_list_t *create_cfg_cluster(void)
 {
@@ -166,7 +167,7 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
     u8  = (uint8_t)g_settings.mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IR_NEC,           ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
-#if CONFIG_PUMP_ENABLE_EVENTLOG
+#if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_SELECT,    ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_ENTRY,     ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
@@ -175,9 +176,9 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
 
     return cl;
 }
-#endif /* CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER */
+#endif /* CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER */
 
-#if CONFIG_PUMP_ENABLE_OTA
+#if CONFIG_PLANT_PUMP_ENABLE_OTA
 /* OTA Upgrade client cluster (see esp_zigbee_ota/ota_client). VERIFY struct/field names. */
 #define OTA_UPGRADE_MANUFACTURER  0x131B
 #define OTA_UPGRADE_IMAGE_TYPE    0x1011
@@ -203,7 +204,7 @@ static esp_zb_attribute_list_t *create_ota_cluster(void)
     esp_zb_ota_cluster_add_attr(ota, ESP_ZB_ZCL_ATTR_OTA_UPGRADE_CLIENT_DATA_ID, &var);
     return ota;
 }
-#endif /* CONFIG_PUMP_ENABLE_OTA */
+#endif /* CONFIG_PLANT_PUMP_ENABLE_OTA */
 
 /* EP10 — Pump: Basic(+identity) + Identify + On/Off + custom 0xFC00 + OTA client. */
 static esp_zb_cluster_list_t *create_pump_ep(void)
@@ -222,10 +223,10 @@ static esp_zb_cluster_list_t *create_pump_ep(void)
         esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID, (void *)ZB_SW_BUILD_ID);
     }
 
-#if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER
+#if CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER
     esp_zb_cluster_list_add_custom_cluster(cl, create_cfg_cluster(), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
 #endif
-#if CONFIG_PUMP_ENABLE_OTA
+#if CONFIG_PLANT_PUMP_ENABLE_OTA
     esp_zb_cluster_list_add_ota_cluster(cl, create_ota_cluster(), ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE);
 #endif
     return cl;
@@ -413,7 +414,7 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
         return ESP_OK;
     }
 
-#if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER
+#if CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER
     /* ---- custom config cluster 0xFC00 writes (all on EP10) ---- */
     if (cluster == PUMP_CFG_CLUSTER_ID && ep == EP_PUMP) {
         switch (attr) {
@@ -452,7 +453,7 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             event_log_add(EVT_IR_SENT, (uint16_t)(code & 0xFFFF));
             return ESP_OK;                      /* transient action — do not persist */
         }
-#if CONFIG_PUMP_ENABLE_EVENTLOG
+#if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
         case ATTR_EVTLOG_SELECT: {
             uint16_t idx = *(uint16_t *)val;
             event_rec_t r;
@@ -476,12 +477,12 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
         ESP_LOGI(TAG, "config attr 0x%04x updated", attr);
         return ESP_OK;
     }
-#endif /* CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER */
+#endif /* CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER */
 
     return ESP_OK;
 }
 
-#if CONFIG_PUMP_ENABLE_OTA
+#if CONFIG_PLANT_PUMP_ENABLE_OTA
 /* OTA image handling — adapted from esp_zigbee_ota/ota_client. VERIFY field names. */
 static const esp_partition_t *s_ota_part = NULL;
 static esp_ota_handle_t       s_ota_handle = 0;
@@ -519,14 +520,14 @@ static esp_err_t on_ota_value(const esp_zb_zcl_ota_upgrade_value_message_t *msg)
     }
     return ESP_OK;
 }
-#endif /* CONFIG_PUMP_ENABLE_OTA */
+#endif /* CONFIG_PLANT_PUMP_ENABLE_OTA */
 
 static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id, const void *message)
 {
     switch (callback_id) {
     case ESP_ZB_CORE_SET_ATTR_VALUE_CB_ID:
         return on_set_attr((const esp_zb_zcl_set_attr_value_message_t *)message);
-#if CONFIG_PUMP_ENABLE_OTA
+#if CONFIG_PLANT_PUMP_ENABLE_OTA
     case ESP_ZB_CORE_OTA_UPGRADE_VALUE_CB_ID:
         return on_ota_value((const esp_zb_zcl_ota_upgrade_value_message_t *)message);
 #endif
@@ -627,7 +628,7 @@ static void esp_zb_task(void *arg)
     /* Accept a parent regardless of link quality. Without this the stack rejects the
      * coordinator's beacon below the default LQI 32 and steering loops on ESP_FAIL with
      * the coordinator seeing nothing (esp-zigbee-sdk #363). */
-    esp_zb_secur_network_min_join_lqi_set((uint8_t)CONFIG_PUMP_ZB_MIN_JOIN_LQI);
+    esp_zb_secur_network_min_join_lqi_set((uint8_t)CONFIG_PLANT_PUMP_ZB_MIN_JOIN_LQI);
 
     /* Lengthen the active scan (default BDB duration 3). ZBOSS traces showed the scan
      * returning MAC_NO_BEACON / network_count 0 on a congested channel 11 (Wi-Fi overlap
@@ -664,7 +665,7 @@ void zigbee_report_pump(bool on, uint8_t flags)
     esp_zb_lock_acquire(portMAX_DELAY);
     esp_zb_zcl_set_attribute_val(EP_PUMP, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, &v, false);
-#if CONFIG_PUMP_ENABLE_ZB_CONFIG_CLUSTER
+#if CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER
     esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID,
         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_STATUS_FLAGS, &flags, false);
 #endif

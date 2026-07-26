@@ -22,6 +22,7 @@
 #include "pp_notify.h"
 #include "status_led.h"
 #include "nvs_store.h"
+#include "pp_internal.h"
 
 #include "driver/gpio.h"
 #include "esp_log.h"

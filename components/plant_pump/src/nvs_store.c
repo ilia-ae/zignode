@@ -12,6 +12,7 @@
  */
 #include "nvs_store.h"      /* pulls pump_control.h -> pump_mode_t, needed by app_config.h below */
 #include "app_config.h"
+#include "pp_internal.h"
 
 #include "esp_log.h"
 #include "nvs.h"

@@ -1,45 +1,63 @@
-menu "Plant Pump (M5NanoH2)"
+menu "Plant Pump"
 
-    config PUMP_ENABLE_MOISTURE
-        bool "Enable soil-moisture sensor (ADC on the free Grove pin)"
+    # Sentinel. Every #if CONFIG_PLANT_PUMP_* silently evaluates to 0 if this Kconfig is not
+    # visible (stale sdkconfig, component not picked up, symbol renamed) — which would drop
+    # whole features with a clean build and no warning. pp_internal guards on this symbol.
+    config PLANT_PUMP_KCONFIG_PRESENT
+        bool
         default y
+
+    config PLANT_PUMP_ENABLE_MOISTURE
+        bool "Enable soil-moisture sensor (ADC on the free Grove pin)"
+        default y if IDF_TARGET_ESP32H2
+        default n
         help
             Reads a capacitive/resistive soil sensor on the Grove pin that the
             active pump mode does not drive. Disable if both actuators are wired
             (no free Grove pin) or no sensor is installed.
 
-    config PUMP_ENABLE_SCHEDULER
+            Default is OFF on boards without a usable on-board sensor pin (e.g. the
+            Seeed XIAO ESP32-C6, whose pump pads D9/D10 are not ADC-capable) — there,
+            soil moisture comes from separate Zigbee sensors instead.
+
+    config PLANT_PUMP_ENABLE_SCHEDULER
         bool "Enable interval-based auto-watering"
         default y
         help
             When on, periodically waters based on moisture thresholds. Time-of-day
             scheduling is delegated to Home Assistant.
 
-    config PUMP_ENABLE_ZB_CONFIG_CLUSTER
+    config PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER
         bool "Expose the custom config cluster (0xFC00) over Zigbee"
         default y
         help
-            Adds a manufacturer-specific cluster on the pump endpoint so max-runtime,
-            thresholds, calibration and interval are writable from HA/Z2M (needs the
-            external converter in docs/zigbee2mqtt/). If off, tune via NVS defaults only.
+            Adds a PLAIN custom cluster (not manufacturer-specific) on the pump endpoint
+            so max-runtime, thresholds, calibration and interval are writable from HA/Z2M
+            (needs the external converter in docs/zigbee2mqtt/). If off, tune via NVS
+            defaults only.
 
-    config PUMP_ENABLE_OTA
+    config PLANT_PUMP_ENABLE_OTA
         bool "Enable Zigbee OTA firmware update (client)"
         default y
         help
             Adds the ZCL OTA Upgrade cluster (client) to the pump endpoint. Requires
             the dual-slot partition table (ota_0/ota_1) and a Zigbee OTA image server.
 
-    config PUMP_ENABLE_IR
-        bool "Enable IR (infrared) NEC transmitter on GPIO3"
-        default y
+    config PLANT_PUMP_ENABLE_IR
+        bool "Enable IR (infrared) NEC transmitter"
+        default y if IDF_TARGET_ESP32H2
+        default n
         help
-            Drives the on-board IR LED (GPIO3) via RMT to transmit NEC remote codes,
-            triggered by writing the custom config cluster attribute 0x000A (ir_nec)
-            over Zigbee. GPIO3 is also ADC1_CH2 — do not also route the moisture
-            sensor there while IR is enabled.
+            Drives an on-board IR LED via RMT to transmit NEC remote codes, triggered by
+            writing the custom config cluster attribute 0x000A (ir_nec) over Zigbee.
 
-    config PUMP_ENABLE_EVENTLOG
+            DANGEROUS on the Seeed XIAO ESP32-C6: that board has no IR LED, and its GPIO3
+            is the RF-switch power line which must stay LOW — driving it with RMT kills the
+            radio. Hence the default is OFF on anything but the M5NanoH2. This default used
+            to live in the application's sdkconfig.defaults.esp32c6, where a downstream user
+            of this component would have missed it.
+
+    config PLANT_PUMP_ENABLE_EVENTLOG
         bool "Enable the persistent event log (flash ring)"
         default y
         help
@@ -48,18 +66,19 @@ menu "Plant Pump (M5NanoH2)"
             partition. Wraparound (oldest overwritten) means it can never fill up;
             debounced writes + a dedicated partition mean it can't wear the flash out.
             Dumped to the console at boot and readable over Zigbee (cluster 0xFC00,
-            attrs 0x000B..0x000E). Requires the 'evtlog' partition in partitions.csv.
+            attrs 0x000B..0x000E). Requires the 'evtlog' partition in partitions.csv;
+            without it the log degrades to RAM-only and says so at boot.
 
-    config PUMP_EVENTLOG_CAPACITY
+    config PLANT_PUMP_EVENTLOG_CAPACITY
         int "Event-log ring capacity (events)"
-        depends on PUMP_ENABLE_EVENTLOG
+        depends on PLANT_PUMP_ENABLE_EVENTLOG
         default 256
         range 32 1024
         help
             Number of events kept. Each record is 8 bytes; 256 -> a 2 KB blob, well
             within the 32 KB 'evtlog' partition.
 
-    config PUMP_ZB_PRIMARY_CHANNEL
+    config PLANT_PUMP_ZB_PRIMARY_CHANNEL
         int "Zigbee join channel (11-26; 0 = scan all channels)"
         default 0
         range 0 26
@@ -69,7 +88,7 @@ menu "Plant Pump (M5NanoH2)"
             pinning the coordinator's channel makes the join fast and deterministic.
             0 = scan all channels.
 
-    config PUMP_ZB_MIN_JOIN_LQI
+    config PLANT_PUMP_ZB_MIN_JOIN_LQI
         int "Minimum parent LQI to accept when joining (0 = accept any)"
         default 0
         range 0 255

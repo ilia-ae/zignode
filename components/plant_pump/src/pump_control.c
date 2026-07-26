@@ -15,6 +15,7 @@
 #include "pump_control.h"
 #include "board_pins.h"
 #include "app_config.h"
+#include "pp_internal.h"
 
 #include "driver/gpio.h"
 #include "esp_log.h"

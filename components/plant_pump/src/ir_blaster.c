@@ -16,8 +16,9 @@
  */
 #include "ir_blaster.h"
 #include "sdkconfig.h"
+#include "pp_internal.h"
 
-#if CONFIG_PUMP_ENABLE_IR
+#if CONFIG_PLANT_PUMP_ENABLE_IR
 
 #include "board_pins.h"
 
@@ -332,7 +333,7 @@ esp_err_t ir_send_raw(const uint16_t *durations, size_t count)
     return err;
 }
 
-#else /* !CONFIG_PUMP_ENABLE_IR — no-op stubs so the project still links */
+#else /* !CONFIG_PLANT_PUMP_ENABLE_IR — no-op stubs so the project still links */
 
 esp_err_t ir_blaster_init(void)
 {
@@ -353,4 +354,4 @@ esp_err_t ir_send_raw(const uint16_t *durations, size_t count)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
-#endif /* CONFIG_PUMP_ENABLE_IR */
+#endif /* CONFIG_PLANT_PUMP_ENABLE_IR */

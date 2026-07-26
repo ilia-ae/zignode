@@ -6,6 +6,7 @@
  */
 #include "board.h"
 #include "board_pins.h"
+#include "pp_internal.h"
 
 #include "esp_log.h"
 #include "driver/gpio.h"

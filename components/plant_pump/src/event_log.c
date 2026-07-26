@@ -12,8 +12,9 @@
  */
 #include "event_log.h"
 #include "sdkconfig.h"
+#include "pp_internal.h"
 
-#if CONFIG_PUMP_ENABLE_EVENTLOG
+#if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
 
 #include <string.h>
 #include "esp_log.h"
@@ -26,8 +27,8 @@
 
 static const char *TAG = "evtlog";
 
-#ifdef CONFIG_PUMP_EVENTLOG_CAPACITY
-#define CAP   CONFIG_PUMP_EVENTLOG_CAPACITY
+#ifdef CONFIG_PLANT_PUMP_EVENTLOG_CAPACITY
+#define CAP   CONFIG_PLANT_PUMP_EVENTLOG_CAPACITY
 #else
 #define CAP   256
 #endif
@@ -194,7 +195,7 @@ void event_log_dump(void)
     ESP_LOGI(TAG, "======================================");
 }
 
-#else /* !CONFIG_PUMP_ENABLE_EVENTLOG — no-op stubs so the project still links */
+#else /* !CONFIG_PLANT_PUMP_ENABLE_EVENTLOG — no-op stubs so the project still links */
 
 esp_err_t event_log_init(void)                         { return ESP_OK; }
 void      event_log_add(uint8_t type, uint16_t arg)    { (void)type; (void)arg; }
@@ -202,4 +203,4 @@ uint16_t  event_log_count(void)                        { return 0; }
 bool      event_log_get(uint16_t index, event_rec_t *o){ (void)index; (void)o; return false; }
 void      event_log_dump(void)                         { }
 
-#endif /* CONFIG_PUMP_ENABLE_EVENTLOG */
+#endif /* CONFIG_PLANT_PUMP_ENABLE_EVENTLOG */

@@ -18,8 +18,9 @@
  */
 #include "moisture.h"
 #include "sdkconfig.h"
+#include "pp_internal.h"
 
-#if CONFIG_PUMP_ENABLE_MOISTURE
+#if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
 
 #include "board_pins.h"
 #include "app_config.h"
@@ -267,7 +268,7 @@ uint16_t moisture_last_raw(void)
     return s_last_raw;
 }
 
-#else  /* !CONFIG_PUMP_ENABLE_MOISTURE — no-op stubs so app_main/scheduler still link */
+#else  /* !CONFIG_PLANT_PUMP_ENABLE_MOISTURE — no-op stubs so app_main/scheduler still link */
 
 esp_err_t moisture_init(void)                                 { return ESP_OK; }
 void      moisture_on_mode_change(pump_mode_t m)              { (void)m; }
@@ -278,4 +279,4 @@ int       moisture_read_percent(void)                         { return -1; }
 bool      moisture_ok(void)                                   { return false; }
 uint16_t  moisture_last_raw(void)                             { return 0; }
 
-#endif /* CONFIG_PUMP_ENABLE_MOISTURE */
+#endif /* CONFIG_PLANT_PUMP_ENABLE_MOISTURE */

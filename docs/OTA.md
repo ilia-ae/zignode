@@ -10,7 +10,7 @@ The device is an OTA **client** on EP10; a coordinator/OTA server (Zigbee2MQTT,
 ZHA, or the SDK `ota_server` example) hosts the image and pushes it. Two flash
 slots (`ota_0` / `ota_1`) let a bad image roll back.
 
-Requires `CONFIG_PUMP_ENABLE_OTA=y` (default). The OTA client cluster is added in
+Requires `CONFIG_PLANT_PUMP_ENABLE_OTA=y` (default). The OTA client cluster is added in
 `zigbee_device.c::create_ota_cluster()`.
 
 ---

@@ -25,6 +25,7 @@
 #include "pp_notify.h"
 
 #include "sdkconfig.h"
+#include "pp_internal.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -68,7 +69,7 @@ static int read_moisture(bool *enabled, bool *ok)
     int pct = -1;
     *enabled = false;
     *ok = false;
-#if CONFIG_PUMP_ENABLE_MOISTURE
+#if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
     if (moisture_is_enabled()) {
         *enabled = true;
         pct = moisture_read_percent();   /* -1 on fault */

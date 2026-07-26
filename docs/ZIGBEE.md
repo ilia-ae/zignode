@@ -32,7 +32,7 @@ Notes:
   **Groups (0x0004)** and **Scenes (0x0005)** server clusters; they are unused by
   this firmware and can be ignored.
 - **OTA Upgrade (0x0019, client role)** on EP10 is compiled in only when
-  `CONFIG_PUMP_ENABLE_OTA` is set. Images are pushed by an OTA server / ZHA / Z2M.
+  `CONFIG_PLANT_PUMP_ENABLE_OTA` is set. Images are pushed by an OTA server / ZHA / Z2M.
 - Soil % is transported as **Relative Humidity** because the ZCL has no dedicated soil
   cluster; the firmware sends `soil% × 100` (centi-%RH), i.e. 42 % → MeasuredValue 4200.
   The Z2M `humidity()` extend divides by 100, so it lands back as 42 % with no override.

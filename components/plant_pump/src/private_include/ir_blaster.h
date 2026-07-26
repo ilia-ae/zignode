@@ -1,7 +1,7 @@
 /*
  * ir_blaster.h — NEC infrared transmitter on the M5NanoH2's on-board IR LED (GPIO3).
  *
- * Optional feature, gated by CONFIG_PUMP_ENABLE_IR (Kconfig). When the feature is
+ * Optional feature, gated by CONFIG_PLANT_PUMP_ENABLE_IR (Kconfig). When the feature is
  * disabled the implementation collapses to no-op stubs so the project still links.
  *
  * Driven from Zigbee: writing custom cluster 0xFC00 attribute 0x000A (ir_nec, u32)
