@@ -27,6 +27,7 @@
 #include "zigbee_device.h"
 #include "ir_blaster.h"
 #include "event_log.h"
+#include "pp_notify.h"
 
 /* Log tag kept as "app" so boot logs stay byte-identical through the extraction; it is
  * renamed to "plant_pump" in the dedicated rename step. */
@@ -70,6 +71,25 @@ static void on_sched_state(bool watering)
     if (!pump_is_on()) {
         status_led_set(watering ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
     }
+}
+
+/* ---- internal notification seam (pp_notify.h) ----
+ * Keeps scheduler.c / button.c transport-agnostic. Each wrapper forwards to exactly the
+ * call it replaced, so behaviour is unchanged; a second transport (web UI) hooks in here. */
+
+void pp_notify_moisture(int percent)
+{
+    zigbee_report_moisture(percent);
+}
+
+void pp_notify_auto(bool enabled)
+{
+    zigbee_report_auto(enabled);
+}
+
+void pp_request_factory_reset(void)
+{
+    zigbee_factory_reset();   /* leaves the network, erases zb storage, reboots */
 }
 
 /* ---- public API ---- */

@@ -28,9 +28,11 @@ idf_component_register(
         "src/zigbee_device.c"
         "src/ir_blaster.c"
         "src/event_log.c"
-    # include/ holds the public API (plant_pump.h). src/ is TEMPORARILY public too, until
-    # the remaining headers are sorted into public/private in the next step.
-    INCLUDE_DIRS  "include" "src"
+    # include/ is the component's PUBLIC API surface — deliberately just plant_pump.h for
+    # now (an app needs nothing else to run the firmware; growing a public API later is
+    # easy, shrinking one is a breaking change). Everything else is component-private.
+    INCLUDE_DIRS      "include"
+    PRIV_INCLUDE_DIRS "src/private_include"
     REQUIRES      esp_driver_gpio
     PRIV_REQUIRES esp_timer nvs_flash app_update esp_adc esp_driver_rmt
 )

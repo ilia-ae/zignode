@@ -19,7 +19,7 @@
 #include "app_config.h"
 #include "pump_control.h"
 #include "scheduler.h"
-#include "zigbee_device.h"
+#include "pp_notify.h"
 #include "status_led.h"
 #include "nvs_store.h"
 
@@ -108,7 +108,7 @@ static void button_task(void *arg)
             ESP_LOGW(TAG, "long-press (%dms) -> factory reset", BUTTON_LONGPRESS_MS);
             status_led_set(LED_STATE_CONFIG);            /* magenta, made briefly visible */
             vTaskDelay(pdMS_TO_TICKS(CONFIG_LED_HOLD_MS));
-            zigbee_factory_reset();                      /* leaves network, erases NVS, reboots */
+            pp_request_factory_reset();                      /* leaves network, erases NVS, reboots */
             continue;                                    /* unreachable (device reboots) */
         }
 
@@ -137,7 +137,7 @@ static void button_task(void *arg)
             scheduler_set_enabled(en);
             g_settings.auto_enabled = en;   /* persist so it survives reboot (matches the Zigbee path) */
             pump_settings_save_field();
-            zigbee_report_auto(scheduler_is_enabled());
+            pp_notify_auto(scheduler_is_enabled());
             /* the second press is still held; its release wakes the idle loop, where the
              * debounce guard sees "not pressed" and discards it — no spurious action. */
         } else {

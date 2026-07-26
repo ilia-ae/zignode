@@ -22,7 +22,7 @@
 #include "app_config.h"
 #include "pump_control.h"
 #include "moisture.h"
-#include "zigbee_device.h"
+#include "pp_notify.h"
 
 #include "sdkconfig.h"
 #include "esp_log.h"
@@ -97,7 +97,7 @@ static void tick(void)
     /* ---- ALWAYS: read + report moisture ---- */
     bool m_enabled, m_ok;
     const int pct = read_moisture(&m_enabled, &m_ok);
-    zigbee_report_moisture(pct);   /* no-op for pct < 0 or before the stack is up */
+    pp_notify_moisture(pct);   /* no-op for pct < 0 or before the stack is up */
 
     /* ---- ALWAYS: dry-run gate (fail-safe: a fault means "do not run") ---- */
     if (m_enabled && !m_ok) {
