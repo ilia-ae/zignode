@@ -8,6 +8,27 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Second board target: Seeed Studio XIAO ESP32-C6** (the M5Stack NanoH2 target is kept
+  unchanged). Choose the board with `idf.py set-target esp32c6` (or `esp32h2`); a
+  per-target `sdkconfig.defaults.<target>` applies the board overrides. Verified on
+  hardware — joins Zigbee2MQTT as **`PlantPump.C6`**, decodes the 0xFC00 config cluster,
+  responds at lqi ~94. Scope on the C6: pump + BOOT button + one on-board LED.
+  - `board_pins.h` is now per-target: C6 pump on **D9=GPIO20** (transistor) + **D10=GPIO18**
+    (relay), both non-strapping; BOOT button GPIO9; status LED GPIO15 (active-low).
+  - New `board.c` / `board_early_init()`: on the C6 it powers the on-board RF switch
+    (**GPIO3=LOW**) and selects the ceramic antenna (**GPIO14=LOW**) before the radio starts —
+    **mandatory** in ESP-IDF (only the Arduino core auto-configures these; without it 802.15.4
+    runs ~30 dB down and won't join). No-op on the H2.
+  - `status_led.c` gained a second backend: the H2 keeps its WS2812 + blue-LED animation; the
+    C6's single monochrome LED uses per-state blink patterns.
+  - Basic `modelId` is board-specific (`PlantPump.C6` vs `M5NanoH2.PlantPump`); the Z2M
+    converter now exports two definitions sharing one expose list.
+  - `sdkconfig.defaults.esp32c6` disables IR and on-board moisture (no IR LED; D9/D10 aren't
+    ADC-capable — soil moisture comes from separate Zigbee sensors).
+
 ## [1.0.0] - 2026-07-17
 
 First release **verified end-to-end on real hardware**: the device joins Home Assistant /

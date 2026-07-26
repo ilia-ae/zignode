@@ -57,24 +57,38 @@ After `get_idf`, `idf.py --version` should report `v5.4.4` (or your ≥v5.4.1 ta
 
 ---
 
-## 2. Set target & build
+## 2. Choose a board / target & build
+
+This firmware supports **two boards**, selected by the ESP-IDF target:
+
+| Target | Board | Notes |
+|--------|-------|-------|
+| `esp32h2` | **M5Stack NanoH2** | WS2812 + blue LED + IR + on-board moisture ADC |
+| `esp32c6` | **Seeed XIAO ESP32-C6** | pump (D9/D10) + BOOT button + one on-board LED |
 
 Run these from the repo root (`m5nanoh2-plant-pump/`):
 
 ```bash
 get_idf                         # if not already sourced in this shell
-idf.py set-target esp32h2       # writes sdkconfig from sdkconfig.defaults; do this ONCE
+idf.py set-target esp32h2       # M5NanoH2   (or: idf.py set-target esp32c6  for the XIAO C6)
 idf.py build
 ```
 
-`set-target esp32h2` reads `sdkconfig.defaults` (which pins the H2 target, the
-custom `partitions.csv`, the classic Zigbee stack `CONFIG_ZB_ZCZR=y`, native-radio,
-USB-Serial-JTAG console, watchdogs, and app-rollback). It also pulls the managed
-components declared in `main/idf_component.yml` (`esp-zigbee-lib`/`esp-zboss-lib`
-`~1.6.0` — resolves 1.6.8 — and `led_strip ^2.5.0`) into `managed_components/`.
+`set-target` reads `sdkconfig.defaults` (custom `partitions.csv`, the classic Zigbee stack
+`CONFIG_ZB_ZCZR=y`, native-radio, USB-Serial-JTAG console, watchdogs, app-rollback, 4 MB
+flash) **plus** the per-target `sdkconfig.defaults.<target>` (e.g. `sdkconfig.defaults.esp32c6`
+disables IR + on-board moisture). It also pulls the managed components from
+`main/idf_component.yml` (`esp-zigbee-lib`/`esp-zboss-lib` `~1.6.0` → 1.6.8, `led_strip
+^2.5.0`) — the pre-built libs are target-specific and re-resolve on `set-target`.
 
-> Re-run `idf.py set-target esp32h2` only if you nuke `sdkconfig`. For normal edits
-> use `menuconfig` (below) — `set-target` resets your config back to the defaults.
+> `sdkconfig.defaults` does NOT hardcode the target — always pick it with `set-target`.
+> To keep both builds side by side without re-running set-target each time, use separate
+> build dirs: `idf.py -B build.c6 -D IDF_TARGET=esp32c6 -D SDKCONFIG=build.c6/sdkconfig build`.
+
+> **XIAO ESP32-C6 antenna (important):** the firmware drives the on-board RF switch
+> (`board_early_init()` in `board.c`: GPIO3=LOW powers it, GPIO14=LOW = ceramic antenna).
+> ESP-IDF does not auto-configure these (only the Arduino core does) — without it 802.15.4
+> loses ~30 dB and Zigbee won't join. This is handled automatically; nothing to wire.
 
 ---
 
