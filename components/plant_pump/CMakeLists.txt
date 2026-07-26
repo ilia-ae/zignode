@@ -17,6 +17,7 @@
 #     archive member is always pulled in. Keep those two together.
 idf_component_register(
     SRCS
+        "src/plant_pump.c"
         "src/board.c"
         "src/pump_control.c"
         "src/moisture.c"
@@ -27,9 +28,9 @@ idf_component_register(
         "src/zigbee_device.c"
         "src/ir_blaster.c"
         "src/event_log.c"
-    # TEMPORARY: headers are still flat in src/ so the app compiles unchanged during the
-    # extraction. The public/private header split happens in the next step.
-    INCLUDE_DIRS  "src"
+    # include/ holds the public API (plant_pump.h). src/ is TEMPORARILY public too, until
+    # the remaining headers are sorted into public/private in the next step.
+    INCLUDE_DIRS  "include" "src"
     REQUIRES      esp_driver_gpio
     PRIV_REQUIRES esp_timer nvs_flash app_update esp_adc esp_driver_rmt
 )
