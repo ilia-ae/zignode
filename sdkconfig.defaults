@@ -1,7 +1,8 @@
 # ---- Target ----
 # Choose the board/target with `idf.py set-target esp32h2` (M5NanoH2) or
-# `idf.py set-target esp32c6` (Seeed XIAO C6); the per-target sdkconfig.defaults.<target>
-# then applies the board-specific overrides. Do NOT hardcode CONFIG_IDF_TARGET here.
+# `idf.py set-target esp32c6` (Seeed XIAO C6). Per-board feature defaults (IR + on-board
+# moisture only on the H2) live in the plant_pump component's own Kconfig, so no
+# per-target defaults file is needed. Do NOT hardcode CONFIG_IDF_TARGET here.
 
 # ---- Flash size: 4 MB (both M5NanoH2 and XIAO-C6 have 4 MB; the dual-OTA table
 #      overflows the chips' 2 MB default) ----

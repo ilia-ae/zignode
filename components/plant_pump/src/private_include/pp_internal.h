@@ -19,6 +19,16 @@
          "components/plant_pump/Kconfig is part of the build."
 #endif
 
+/* Supported targets. board_pins.h only has a pin map for these two boards; on any other
+ * target it would silently fall through to the M5NanoH2 branch and drive whatever GPIOs
+ * happen to exist there — i.e. the wrong pins on someone's pump. The manifest's `targets:`
+ * field does NOT catch this when the component is consumed via `override_path` (verified),
+ * so enforce it here where it always holds. */
+#if !defined(CONFIG_IDF_TARGET_ESP32H2) && !defined(CONFIG_IDF_TARGET_ESP32C6)
+#  error "plant_pump supports esp32h2 (M5Stack NanoH2) and esp32c6 (Seeed XIAO ESP32-C6) only. " \
+         "Porting to another board means adding its pin map — see board_pins.h."
+#endif
+
 /* The Zigbee stack is a hard dependency of this component today. Catch a missing/incomplete
  * stack configuration at build time rather than as a mysterious link or runtime failure. */
 #if !defined(CONFIG_ZB_ENABLED)

@@ -1,0 +1,13 @@
+# M5NanoH2 (ESP32-H2, 4 MB flash) — dual-slot OTA + Zigbee stack partitions.
+# The Zigbee stack REQUIRES zb_storage + zb_fct (both FAT), managed internally by the
+# stack (the app only nvs_flash_init()s the default 'nvs'). ota_0/ota_1 enable Zigbee OTA.
+# Needs 4 MB flash (CONFIG_ESPTOOLPY_FLASHSIZE_4MB in sdkconfig.defaults).
+# Name,        Type, SubType,  Offset,   Size,    Flags
+nvs,           data, nvs,       ,        0x6000,
+otadata,       data, ota,       ,        0x2000,
+phy_init,      data, phy,       ,        0x1000,
+ota_0,         app,  ota_0,     ,        0x180000,
+ota_1,         app,  ota_1,     ,        0x180000,
+zb_storage,    data, fat,       ,        0x4000,
+zb_fct,        data, fat,       ,        0x400,
+evtlog,        data, nvs,       ,        0x8000,

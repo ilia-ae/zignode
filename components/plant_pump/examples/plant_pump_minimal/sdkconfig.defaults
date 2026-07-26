@@ -1,0 +1,31 @@
+# ---- plant_pump: the project-level settings the component needs ----
+# Pick the board with `idf.py set-target esp32h2` (M5Stack NanoH2) or
+# `idf.py set-target esp32c6` (Seeed XIAO ESP32-C6). The component's own Kconfig
+# already applies the right per-board feature defaults (IR + on-board moisture are
+# enabled only on the H2), so no per-target file is needed here.
+
+# 4 MB flash: the dual-OTA table below overflows the chips' 2 MB default.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+
+# Custom partition table: dual OTA slots + the Zigbee stack's zb_storage/zb_fct +
+# the event log's dedicated evtlog partition. REQUIRED by the component.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Zigbee: classic esp_zb_* API, mains-powered Router, native 802.15.4 radio.
+CONFIG_ZB_ENABLED=y
+CONFIG_ZB_ZCZR=y
+CONFIG_ZB_RADIO_NATIVE=y
+
+# Pin the join to your coordinator's channel (0 = scan all channels).
+CONFIG_PLANT_PUMP_ZB_PRIMARY_CHANNEL=0
+
+# Console over the native USB-Serial-JTAG (neither board has a UART bridge chip).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+CONFIG_ESP_INT_WDT=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
