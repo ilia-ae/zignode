@@ -8,7 +8,7 @@
  *     active-low). No colour, so each state maps to a distinct blink pattern; there is
  *     no separate activity LED, so the blue-flash calls are no-ops.
  *
- * A FreeRTOS task owns the LED; status_led_set() just latches the state to show. A
+ * A FreeRTOS task owns the LED; pp_status_led_set() just latches the state to show. A
  * single aligned enum store/load is atomic on these RISC-V cores -> plain volatile latch.
  *
  * SPDX-License-Identifier: MIT
@@ -27,7 +27,7 @@ static const char *TAG = "led";
 
 static volatile led_state_t s_state = LED_STATE_BOOT;
 
-void status_led_set(led_state_t s)
+void pp_status_led_set(led_state_t s)
 {
     s_state = s;   /* atomic latch; the animation task picks it up next tick */
 }
@@ -81,7 +81,7 @@ static void anim_task(void *arg)
     }
 }
 
-esp_err_t status_led_init(void)
+esp_err_t pp_status_led_init(void)
 {
     static bool s_inited;
     if (s_inited) return ESP_OK;   /* idempotent */
@@ -107,8 +107,8 @@ esp_err_t status_led_init(void)
 }
 
 /* No separate activity LED on this board. */
-void status_led_blue(bool on)    { (void)on; }
-void status_led_blue_flash(void) { }
+void pp_status_led_blue(bool on)    { (void)on; }
+void pp_status_led_blue_flash(void) { }
 
 #else /* ===================== WS2812 pixel + blue LED (M5NanoH2) ===================== */
 
@@ -124,7 +124,7 @@ void status_led_blue_flash(void) { }
 static led_strip_handle_t s_strip;
 static esp_timer_handle_t s_blue_off_timer;   /* one-shot: ends a flash                      */
 
-/* Steady base level the blue LED returns to after a flash (set by status_led_blue). */
+/* Steady base level the blue LED returns to after a flash (set by pp_status_led_blue). */
 static volatile bool s_blue_hold = false;
 
 /* ---- colour helpers ------------------------------------------------------- */
@@ -218,7 +218,7 @@ static void blue_off_cb(void *arg)
 
 /* ---- public API ----------------------------------------------------------- */
 
-esp_err_t status_led_init(void)
+esp_err_t pp_status_led_init(void)
 {
     if (s_strip) return ESP_OK;   /* idempotent */
 
@@ -277,13 +277,13 @@ esp_err_t status_led_init(void)
     return ESP_OK;
 }
 
-void status_led_blue(bool on)
+void pp_status_led_blue(bool on)
 {
     s_blue_hold = on;
     gpio_set_level(PIN_BLUE_LED, on ? 1 : 0);
 }
 
-void status_led_blue_flash(void)
+void pp_status_led_blue_flash(void)
 {
     /* Non-blocking: drive HIGH now, re-arm the one-shot to restore the held level.
      * esp_timer_start_once fails if already armed, so stop first (coalesces rapid

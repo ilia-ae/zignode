@@ -2,8 +2,8 @@
  * pump_control.h — the single, safety-owning choke-point for the pump.
  *
  * Invariants (see docs/DESIGN.md §2):
- *   - Boot-safe OFF is established by pump_control_init() before radios start.
- *   - pump_set() is the ONLY function that ever drives G1/G2 to energize the load.
+ *   - Boot-safe OFF is established by pp_pump_control_init() before radios start.
+ *   - pp_pump_set() is the ONLY function that ever drives G1/G2 to energize the load.
  *   - Exactly one actuator is ever driven; the other pin is parked at its OFF level.
  *   - Every ON arms a hard max-runtime watchdog; min-off cooldown + dry-run gate apply.
  *
@@ -30,43 +30,43 @@ typedef enum {
 #define PUMP_FLAG_MAXRUN_TRIPPED (1u << 3)   /* last stop was a hard max-runtime cutoff   */
 #define PUMP_FLAG_COOLDOWN       (1u << 4)   /* start refused: min-off cooldown active     */
 
-/* Reason codes returned by pump_set() when a start is refused. */
-/* Returns ESP_OK, or ESP_ERR_INVALID_STATE when blocked (check pump_status_flags()). */
+/* Reason codes returned by pp_pump_set() when a start is refused. */
+/* Returns ESP_OK, or ESP_ERR_INVALID_STATE when blocked (check pp_pump_status_flags()). */
 
 /* First hardware call in app_main. Parks both pins OFF (G2=HIGH, G1=LOW) and
  * latches the pump OFF. Idempotent. Must run before Zigbee/NVS init. */
-esp_err_t pump_control_init(void);
+esp_err_t pp_pump_control_init(void);
 
 /* Select actuator mode: forces both pins OFF, then arms the selected driver.
  * Pure (no NVS, no cross-module calls): the CALLER persists the choice via
- * nvs_store and calls moisture_on_mode_change(mode). */
-esp_err_t pump_set_mode(pump_mode_t mode);
-pump_mode_t pump_get_mode(void);
+ * nvs_store and calls pp_moisture_on_mode_change(mode). */
+esp_err_t pp_pump_set_mode(pump_mode_t mode);
+pump_mode_t pp_pump_get_mode(void);
 
 /* THE choke-point. Honors mutual-exclusion, min-off cooldown and dry-run gate,
  * and (re)arms/cancels the max-runtime watchdog. */
-esp_err_t pump_set(bool on);
-bool pump_is_on(void);
+esp_err_t pp_pump_set(bool on);
+bool pp_pump_is_on(void);
 
 /* Turn on and auto-off after run_s seconds (clamped to max_runtime_s). */
-esp_err_t pump_run_for(uint16_t run_s);
+esp_err_t pp_pump_run_for(uint16_t run_s);
 
 /* Runtime config setters (caller persists via nvs_store). max_runtime clamped to
  * HARD_MAX_RUNTIME_CEILING_S; 0 means "use the compiled ceiling". */
-void     pump_set_max_runtime_s(uint16_t s);
-uint16_t pump_get_max_runtime_s(void);
-void     pump_set_min_off_time_s(uint16_t s);
+void     pp_pump_set_max_runtime_s(uint16_t s);
+uint16_t pp_pump_get_max_runtime_s(void);
+void     pp_pump_set_min_off_time_s(uint16_t s);
 
 /* Seconds remaining on the current timed run / max-runtime (0 if OFF). */
-uint16_t pump_remaining_s(void);
+uint16_t pp_pump_remaining_s(void);
 
 /* Current status-flag bitmask. */
-uint8_t  pump_status_flags(void);
+uint8_t  pp_pump_status_flags(void);
 
 /* Dry-run / water-available gate, driven by the moisture module.
  * permitted=false blocks new starts (and can force OFF if force_off=true). */
-void pump_set_run_permitted(bool permitted, bool force_off);
+void pp_pump_set_run_permitted(bool permitted, bool force_off);
 
 /* State-change callback (fires on every ON/OFF transition) for LED + Zigbee report. */
 typedef void (*pump_state_cb_t)(bool on, uint8_t flags);
-void pump_register_state_cb(pump_state_cb_t cb);
+void pp_pump_register_state_cb(pump_state_cb_t cb);

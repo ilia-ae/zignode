@@ -8,7 +8,7 @@
  * The NEC encoder below is lifted almost verbatim from the ESP-IDF example
  * examples/peripherals/rmt/ir_nec_transceiver (Espressif, Apache-2.0); its SPDX
  * header is preserved on that block. Everything else — channel/carrier bring-up,
- * the mutex-guarded blocking send wrappers, ir_send_raw and the disabled-build
+ * the mutex-guarded blocking send wrappers, pp_ir_send_raw and the disabled-build
  * stubs — is our own (MIT). See THIRD_PARTY_NOTICES.md.
  *
  * SPDX-License-Identifier: MIT
@@ -41,7 +41,7 @@ static const char *TAG = "ir_blaster";
                                           left IR with "no free tx channels". NEC streams, so 48
                                           is plenty. */
 #define IR_TX_QUEUE_DEPTH   4
-#define IR_RAW_MAX_DURS     512        /* cap ir_send_raw input                 */
+#define IR_RAW_MAX_DURS     512        /* cap pp_ir_send_raw input                 */
 #define IR_RMT_MAX_TICKS    0x7FFF     /* 15-bit RMT duration field             */
 
 /* ======================================================================== *
@@ -213,12 +213,12 @@ err:
 
 /* ---- Our IR blaster: channel/carrier/encoder bring-up + guarded sends ---- */
 
-static rmt_channel_handle_t s_tx_channel;   /* NULL until ir_blaster_init() succeeds */
+static rmt_channel_handle_t s_tx_channel;   /* NULL until pp_ir_blaster_init() succeeds */
 static rmt_encoder_handle_t s_nec_encoder;
-static rmt_encoder_handle_t s_copy_encoder; /* for ir_send_raw() */
+static rmt_encoder_handle_t s_copy_encoder; /* for pp_ir_send_raw() */
 static SemaphoreHandle_t    s_lock;         /* serializes the transmit + wait window */
 
-esp_err_t ir_blaster_init(void)
+esp_err_t pp_ir_blaster_init(void)
 {
     esp_err_t ret = ESP_OK;   /* used by the ESP_GOTO_ON_ERROR cleanup path below */
     if (s_tx_channel) {
@@ -265,7 +265,7 @@ fail:
     return ret;   /* the actual error captured by ESP_GOTO_ON_ERROR */
 }
 
-esp_err_t ir_send_nec(uint16_t address, uint16_t command)
+esp_err_t pp_ir_send_nec(uint16_t address, uint16_t command)
 {
     ESP_RETURN_ON_FALSE(s_tx_channel && s_nec_encoder, ESP_ERR_INVALID_STATE, TAG, "not initialized");
 
@@ -288,7 +288,7 @@ esp_err_t ir_send_nec(uint16_t address, uint16_t command)
     return err;
 }
 
-esp_err_t ir_send_raw(const uint16_t *durations, size_t count)
+esp_err_t pp_ir_send_raw(const uint16_t *durations, size_t count)
 {
     ESP_RETURN_ON_FALSE(s_tx_channel && s_copy_encoder, ESP_ERR_INVALID_STATE, TAG, "not initialized");
     ESP_RETURN_ON_FALSE(durations && count, ESP_ERR_INVALID_ARG, TAG, "empty raw frame");
@@ -335,19 +335,19 @@ esp_err_t ir_send_raw(const uint16_t *durations, size_t count)
 
 #else /* !CONFIG_PLANT_PUMP_ENABLE_IR — no-op stubs so the project still links */
 
-esp_err_t ir_blaster_init(void)
+esp_err_t pp_ir_blaster_init(void)
 {
     return ESP_OK;
 }
 
-esp_err_t ir_send_nec(uint16_t address, uint16_t command)
+esp_err_t pp_ir_send_nec(uint16_t address, uint16_t command)
 {
     (void)address;
     (void)command;
     return ESP_ERR_NOT_SUPPORTED;
 }
 
-esp_err_t ir_send_raw(const uint16_t *durations, size_t count)
+esp_err_t pp_ir_send_raw(const uint16_t *durations, size_t count)
 {
     (void)durations;
     (void)count;

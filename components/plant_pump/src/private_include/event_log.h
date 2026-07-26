@@ -36,16 +36,16 @@ typedef struct __attribute__((packed)) {
 
 /* Init the evtlog nvs partition, load the persisted ring, record a BOOT event
  * (with the reset reason), dump the log to the console, and persist. */
-esp_err_t event_log_init(void);
+esp_err_t pp_event_log_init(void);
 
 /* Append an event (non-blocking: RAM write + debounced flash flush). Safe from any task. */
-void      event_log_add(uint8_t type, uint16_t arg);
+void      pp_event_log_add(uint8_t type, uint16_t arg);
 
 /* Number of stored events (0..capacity). */
-uint16_t  event_log_count(void);
+uint16_t  pp_event_log_count(void);
 
 /* Copy event at ring index (0 = oldest) into *out. Returns false if out of range. */
-bool      event_log_get(uint16_t index, event_rec_t *out);
+bool      pp_event_log_get(uint16_t index, event_rec_t *out);
 
 /* Print the whole log to the console (ESP_LOG). */
-void      event_log_dump(void);
+void      pp_event_log_dump(void);

@@ -156,16 +156,16 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     const uint8_t RW = ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE;
     const uint8_t RO = ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY;
 
-    u16 = g_settings.max_runtime_s;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MAX_RUNTIME_S,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u16 = g_settings.min_off_time_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MIN_OFF_TIME_S,  ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u8  = g_settings.dry_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_DRY_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
-    u8  = g_settings.wet_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WET_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
-    u32 = g_settings.auto_interval_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_INTERVAL_S, ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
-    u16 = g_settings.auto_duration_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_DURATION_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u16 = g_settings.moist_raw_air;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_AIR,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u16 = g_settings.moist_raw_water; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_WATER, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = pp_g_settings.max_runtime_s;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MAX_RUNTIME_S,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = pp_g_settings.min_off_time_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MIN_OFF_TIME_S,  ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u8  = pp_g_settings.dry_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_DRY_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u8  = pp_g_settings.wet_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WET_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u32 = pp_g_settings.auto_interval_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_INTERVAL_S, ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
+    u16 = pp_g_settings.auto_duration_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_DURATION_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = pp_g_settings.moist_raw_air;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_AIR,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = pp_g_settings.moist_raw_water; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_WATER, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
-    u8  = (uint8_t)g_settings.mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+    u8  = (uint8_t)pp_g_settings.mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IR_NEC,           ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
@@ -395,19 +395,19 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
     const uint16_t attr    = msg->attribute.id;
     void          *val     = msg->attribute.data.value;
 
-    status_led_blue_flash();
+    pp_status_led_blue_flash();
 
     /* ---- On/Off writes (EP10 pump, EP11 auto, EP12 mode) ---- */
     if (cluster == ESP_ZB_ZCL_CLUSTER_ID_ON_OFF && attr == ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID) {
         bool on = val ? *(bool *)val : false;
         switch (ep) {
         case EP_PUMP:
-            pump_set(on);
+            pp_pump_set(on);
             break;
         case EP_AUTOWATER:
-            scheduler_set_enabled(on);
-            g_settings.auto_enabled = on;
-            pump_settings_save_field();
+            pp_scheduler_set_enabled(on);
+            pp_g_settings.auto_enabled = on;
+            pp_pump_settings_save_field();
             break;
         default: break;
         }
@@ -419,47 +419,47 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
     if (cluster == PUMP_CFG_CLUSTER_ID && ep == EP_PUMP) {
         switch (attr) {
         case ATTR_MAX_RUNTIME_S:
-            g_settings.max_runtime_s = *(uint16_t *)val; pump_set_max_runtime_s(g_settings.max_runtime_s); break;
+            pp_g_settings.max_runtime_s = *(uint16_t *)val; pp_pump_set_max_runtime_s(pp_g_settings.max_runtime_s); break;
         case ATTR_MIN_OFF_TIME_S:
-            g_settings.min_off_time_s = *(uint16_t *)val; pump_set_min_off_time_s(g_settings.min_off_time_s); break;
+            pp_g_settings.min_off_time_s = *(uint16_t *)val; pp_pump_set_min_off_time_s(pp_g_settings.min_off_time_s); break;
         case ATTR_DRY_THRESHOLD:
-            g_settings.dry_threshold_pct = *(uint8_t *)val;
-            scheduler_set_thresholds(g_settings.dry_threshold_pct, g_settings.wet_threshold_pct); break;
+            pp_g_settings.dry_threshold_pct = *(uint8_t *)val;
+            pp_scheduler_set_thresholds(pp_g_settings.dry_threshold_pct, pp_g_settings.wet_threshold_pct); break;
         case ATTR_WET_THRESHOLD:
-            g_settings.wet_threshold_pct = *(uint8_t *)val;
-            scheduler_set_thresholds(g_settings.dry_threshold_pct, g_settings.wet_threshold_pct); break;
+            pp_g_settings.wet_threshold_pct = *(uint8_t *)val;
+            pp_scheduler_set_thresholds(pp_g_settings.dry_threshold_pct, pp_g_settings.wet_threshold_pct); break;
         case ATTR_AUTO_INTERVAL_S:
-            g_settings.auto_interval_s = *(uint32_t *)val; scheduler_set_interval_s(g_settings.auto_interval_s); break;
+            pp_g_settings.auto_interval_s = *(uint32_t *)val; pp_scheduler_set_interval_s(pp_g_settings.auto_interval_s); break;
         case ATTR_AUTO_DURATION_S:
-            g_settings.auto_duration_s = *(uint16_t *)val; scheduler_set_duration_s(g_settings.auto_duration_s); break;
+            pp_g_settings.auto_duration_s = *(uint16_t *)val; pp_scheduler_set_duration_s(pp_g_settings.auto_duration_s); break;
         case ATTR_MOIST_RAW_AIR:
-            g_settings.moist_raw_air = *(uint16_t *)val;
-            moisture_set_calibration(g_settings.moist_raw_air, g_settings.moist_raw_water); break;
+            pp_g_settings.moist_raw_air = *(uint16_t *)val;
+            pp_moisture_set_calibration(pp_g_settings.moist_raw_air, pp_g_settings.moist_raw_water); break;
         case ATTR_MOIST_RAW_WATER:
-            g_settings.moist_raw_water = *(uint16_t *)val;
-            moisture_set_calibration(g_settings.moist_raw_air, g_settings.moist_raw_water); break;
+            pp_g_settings.moist_raw_water = *(uint16_t *)val;
+            pp_moisture_set_calibration(pp_g_settings.moist_raw_air, pp_g_settings.moist_raw_water); break;
         case ATTR_PUMP_MODE: {
             pump_mode_t m = (pump_mode_t)(*(uint8_t *)val);
             if (m > PUMP_MODE_BOTH) m = PUMP_MODE_BOTH;
-            pump_set_mode(m);
-            moisture_on_mode_change(m);
-            g_settings.mode = m;
-            event_log_add(EVT_MODE_CHANGE, (uint16_t)m);
+            pp_pump_set_mode(m);
+            pp_moisture_on_mode_change(m);
+            pp_g_settings.mode = m;
+            pp_event_log_add(EVT_MODE_CHANGE, (uint16_t)m);
             break;
         }
         case ATTR_IR_NEC: {
             uint32_t code = *(uint32_t *)val;   /* (address<<16)|command */
-            ir_send_nec((uint16_t)(code >> 16), (uint16_t)(code & 0xFFFF));
-            event_log_add(EVT_IR_SENT, (uint16_t)(code & 0xFFFF));
+            pp_ir_send_nec((uint16_t)(code >> 16), (uint16_t)(code & 0xFFFF));
+            pp_event_log_add(EVT_IR_SENT, (uint16_t)(code & 0xFFFF));
             return ESP_OK;                      /* transient action — do not persist */
         }
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
         case ATTR_EVTLOG_SELECT: {
             uint16_t idx = *(uint16_t *)val;
             event_rec_t r;
-            uint16_t cnt = event_log_count();
+            uint16_t cnt = pp_event_log_count();
             uint32_t entry = 0, tms = 0;
-            if (event_log_get(idx, &r)) {
+            if (pp_event_log_get(idx, &r)) {
                 entry = ((uint32_t)r.type << 24) | ((uint32_t)r.boot << 16) | r.arg;
                 tms   = r.uptime_s;
             }
@@ -473,7 +473,7 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
         default:
             return ESP_OK;   /* unknown / read-only attr */
         }
-        pump_settings_save_field();
+        pp_pump_settings_save_field();
         ESP_LOGI(TAG, "config attr 0x%04x updated", attr);
         return ESP_OK;
     }
@@ -562,14 +562,14 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
         if (err_status == ESP_OK) {
             if (esp_zb_bdb_is_factory_new()) {
                 ESP_LOGI(TAG, "not joined — steering to a network");
-                status_led_set(LED_STATE_JOINING);
+                pp_status_led_set(LED_STATE_JOINING);
                 esp_zb_bdb_start_top_level_commissioning(ESP_ZB_BDB_MODE_NETWORK_STEERING);
             } else {
                 ESP_LOGI(TAG, "rejoined existing network (PAN 0x%04hx)", esp_zb_get_pan_id());
                 s_stack_started = true;
                 configure_reporting();   /* re-apply reporting cadence on every boot/rejoin */
-                status_led_set(pump_is_on() ? LED_STATE_PUMPING : LED_STATE_JOINED_IDLE);
-                zigbee_report_pump(pump_is_on(), pump_status_flags());
+                pp_status_led_set(pp_pump_is_on() ? LED_STATE_PUMPING : LED_STATE_JOINED_IDLE);
+                pp_zigbee_report_pump(pp_pump_is_on(), pp_pump_status_flags());
             }
         } else {
             ESP_LOGW(TAG, "stack start failed (%s), retrying", esp_err_to_name(err_status));
@@ -583,8 +583,8 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
             ESP_LOGI(TAG, "joined network (PAN 0x%04hx, ch %d)", esp_zb_get_pan_id(), esp_zb_get_current_channel());
             s_stack_started = true;
             configure_reporting();
-            status_led_set(LED_STATE_JOINED_IDLE);
-            zigbee_report_pump(pump_is_on(), pump_status_flags());
+            pp_status_led_set(LED_STATE_JOINED_IDLE);
+            pp_zigbee_report_pump(pp_pump_is_on(), pp_pump_status_flags());
         } else {
             ESP_LOGW(TAG, "steering failed (%s), retrying in 1s", esp_err_to_name(err_status));
             esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_start_top_level_commissioning_cb,
@@ -647,7 +647,7 @@ static void esp_zb_task(void *arg)
 /* ---------------------------------------------------------------------------
  * Public API
  * ------------------------------------------------------------------------- */
-esp_err_t zigbee_device_start(void)
+esp_err_t pp_zigbee_device_start(void)
 {
     esp_zb_platform_config_t config = {
         .radio_config = ESP_ZB_DEFAULT_RADIO_CONFIG(),
@@ -658,7 +658,7 @@ esp_err_t zigbee_device_start(void)
     return ESP_OK;
 }
 
-void zigbee_report_pump(bool on, uint8_t flags)
+void pp_zigbee_report_pump(bool on, uint8_t flags)
 {
     if (!s_stack_started) return;
     uint8_t v = on ? 1 : 0;
@@ -672,7 +672,7 @@ void zigbee_report_pump(bool on, uint8_t flags)
     esp_zb_lock_release();
 }
 
-void zigbee_report_auto(bool enabled)
+void pp_zigbee_report_auto(bool enabled)
 {
     if (!s_stack_started) return;
     uint8_t v = enabled ? 1 : 0;
@@ -682,7 +682,7 @@ void zigbee_report_auto(bool enabled)
     esp_zb_lock_release();
 }
 
-void zigbee_report_moisture(int percent)
+void pp_zigbee_report_moisture(int percent)
 {
     if (!s_stack_started || percent < 0) return;
     uint16_t v = (uint16_t)(percent * 100);   /* 0x0405 MeasuredValue is centi-%RH */
@@ -692,10 +692,10 @@ void zigbee_report_moisture(int percent)
     esp_zb_lock_release();
 }
 
-void zigbee_factory_reset(void)
+void pp_zigbee_factory_reset(void)
 {
     ESP_LOGW(TAG, "factory reset: leaving network + erasing zb storage");
-    event_log_add(EVT_FACTORY_RESET, 0);
-    status_led_set(LED_STATE_CONFIG);
+    pp_event_log_add(EVT_FACTORY_RESET, 0);
+    pp_status_led_set(LED_STATE_CONFIG);
     esp_zb_factory_reset();   /* leaves network, erases zb_storage, and reboots */
 }

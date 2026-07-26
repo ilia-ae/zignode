@@ -88,7 +88,7 @@ static void flush_now(void)
 
 static void flush_cb(void *arg) { (void)arg; flush_now(); }
 
-esp_err_t event_log_init(void)
+esp_err_t pp_event_log_init(void)
 {
     if (s_lock) return ESP_OK;   /* idempotent */
 
@@ -128,15 +128,15 @@ esp_err_t event_log_init(void)
     };
     esp_timer_create(&ta, &s_flush_timer);
 
-    event_log_add(EVT_BOOT, (uint16_t)esp_reset_reason());
-    event_log_dump();     /* history over the console on every boot */
+    pp_event_log_add(EVT_BOOT, (uint16_t)esp_reset_reason());
+    pp_event_log_dump();     /* history over the console on every boot */
     flush_now();          /* persist the boot marker right away */
 
     ESP_LOGI(TAG, "ready: cap=%d, stored=%u, boot#=%u", CAP, s_blob.count, (unsigned)s_blob.boot_count);
     return ESP_OK;
 }
 
-void event_log_add(uint8_t type, uint16_t arg)
+void pp_event_log_add(uint8_t type, uint16_t arg)
 {
     if (!s_lock) return;   /* not initialised yet */
 
@@ -157,7 +157,7 @@ void event_log_add(uint8_t type, uint16_t arg)
     }
 }
 
-uint16_t event_log_count(void)
+uint16_t pp_event_log_count(void)
 {
     if (!s_lock) return 0;
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -166,7 +166,7 @@ uint16_t event_log_count(void)
     return c;
 }
 
-bool event_log_get(uint16_t index, event_rec_t *out)
+bool pp_event_log_get(uint16_t index, event_rec_t *out)
 {
     if (!s_lock || !out) return false;
     bool ok = false;
@@ -181,13 +181,13 @@ bool event_log_get(uint16_t index, event_rec_t *out)
     return ok;
 }
 
-void event_log_dump(void)
+void pp_event_log_dump(void)
 {
-    uint16_t n = event_log_count();
+    uint16_t n = pp_event_log_count();
     ESP_LOGI(TAG, "======== event log: %u entr%s ========", n, n == 1 ? "y" : "ies");
     for (uint16_t i = 0; i < n; i++) {
         event_rec_t r;
-        if (event_log_get(i, &r)) {
+        if (pp_event_log_get(i, &r)) {
             ESP_LOGI(TAG, "  [%3u] b%-3u +%6us  %-13s arg=%u",
                      i, r.boot, (unsigned)r.uptime_s, type_name(r.type), r.arg);
         }
@@ -197,10 +197,10 @@ void event_log_dump(void)
 
 #else /* !CONFIG_PLANT_PUMP_ENABLE_EVENTLOG — no-op stubs so the project still links */
 
-esp_err_t event_log_init(void)                         { return ESP_OK; }
-void      event_log_add(uint8_t type, uint16_t arg)    { (void)type; (void)arg; }
-uint16_t  event_log_count(void)                        { return 0; }
-bool      event_log_get(uint16_t index, event_rec_t *o){ (void)index; (void)o; return false; }
-void      event_log_dump(void)                         { }
+esp_err_t pp_event_log_init(void)                         { return ESP_OK; }
+void      pp_event_log_add(uint8_t type, uint16_t arg)    { (void)type; (void)arg; }
+uint16_t  pp_event_log_count(void)                        { return 0; }
+bool      pp_event_log_get(uint16_t index, event_rec_t *o){ (void)index; (void)o; return false; }
+void      pp_event_log_dump(void)                         { }
 
 #endif /* CONFIG_PLANT_PUMP_ENABLE_EVENTLOG */

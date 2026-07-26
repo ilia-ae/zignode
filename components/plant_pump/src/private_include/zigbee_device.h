@@ -41,13 +41,13 @@
 #define ATTR_EVTLOG_TIME      0x000E  /* u32, RO: uptime_s of the selected event */
 
 /* Start the Zigbee task (creates endpoints, registers handlers, starts the stack). */
-esp_err_t zigbee_device_start(void);
+esp_err_t pp_zigbee_device_start(void);
 
 /* Push attribute updates so HA/Z2M reflect device-initiated changes
  * (button press, auto-water, max-runtime cutoff, moisture reading). */
-void zigbee_report_pump(bool on, uint8_t flags);
-void zigbee_report_auto(bool enabled);
-void zigbee_report_moisture(int percent);
+void pp_zigbee_report_pump(bool on, uint8_t flags);
+void pp_zigbee_report_auto(bool enabled);
+void pp_zigbee_report_moisture(int percent);
 
 /* Leave the Zigbee network, erase zb_storage, and reboot (button long-press / reset). */
-void zigbee_factory_reset(void);
+void pp_zigbee_factory_reset(void);

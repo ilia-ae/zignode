@@ -24,7 +24,7 @@ typedef enum {
     LED_STATE_CONFIG,        /* magenta       — factory-reset / config    */
 } led_state_t;
 
-esp_err_t status_led_init(void);         /* powers the pixel + starts the animation task */
-void status_led_set(led_state_t s);      /* latch a state (animation task renders it)     */
-void status_led_blue(bool on);           /* on-board blue LED (brief activity flashes)     */
-void status_led_blue_flash(void);        /* one short blue blink (Zigbee command received)  */
+esp_err_t pp_status_led_init(void);         /* powers the pixel + starts the animation task */
+void pp_status_led_set(led_state_t s);      /* latch a state (animation task renders it)     */
+void pp_status_led_blue(bool on);           /* on-board blue LED (brief activity flashes)     */
+void pp_status_led_blue_flash(void);        /* one short blue blink (Zigbee command received)  */

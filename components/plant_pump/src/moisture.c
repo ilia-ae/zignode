@@ -122,7 +122,7 @@ static void configure_channel_for_mode(pump_mode_t mode)
 
     /* adc_oneshot_config_channel repurposes the pad to an analog ADC input, taking it
      * away from pump_control's digital-output parking on the *inactive* mode pin — safe
-     * because moisture_init() runs after pump_control_init() and only ever claims the
+     * because pp_moisture_init() runs after pp_pump_control_init() and only ever claims the
      * pin the active mode does not drive. */
     adc_oneshot_chan_cfg_t cfg = {
         .atten    = MOISTURE_ADC_ATTEN,
@@ -164,10 +164,10 @@ static int map_raw_to_pct(uint16_t raw)
 
 /* ---- public API ---- */
 
-esp_err_t moisture_init(void)
+esp_err_t pp_moisture_init(void)
 {
     if (s_adc) {                                   /* idempotent: just re-point */
-        configure_channel_for_mode(pump_get_mode());
+        configure_channel_for_mode(pp_pump_get_mode());
         return ESP_OK;
     }
 
@@ -181,38 +181,38 @@ esp_err_t moisture_init(void)
         return err;
     }
 
-    configure_channel_for_mode(pump_get_mode());
+    configure_channel_for_mode(pp_pump_get_mode());
     ESP_LOGI(TAG, "init: ADC1 oneshot, %d samples/read", MOISTURE_SAMPLES);
     return ESP_OK;
 }
 
-void moisture_on_mode_change(pump_mode_t new_mode)
+void pp_moisture_on_mode_change(pump_mode_t new_mode)
 {
-    if (!s_adc) return;   /* not initialized yet — moisture_init() will pick the mode */
+    if (!s_adc) return;   /* not initialized yet — pp_moisture_init() will pick the mode */
     configure_channel_for_mode(new_mode);
 }
 
-void moisture_set_enabled(bool en)
+void pp_moisture_set_enabled(bool en)
 {
     s_enabled = en;
     /* If re-enabled after init, reclaim the channel for the current mode. */
-    if (en && s_adc) configure_channel_for_mode(pump_get_mode());
+    if (en && s_adc) configure_channel_for_mode(pp_pump_get_mode());
     ESP_LOGI(TAG, "%s", en ? "enabled" : "disabled");
 }
 
-bool moisture_is_enabled(void)
+bool pp_moisture_is_enabled(void)
 {
     return s_enabled;
 }
 
-void moisture_set_calibration(uint16_t raw_air, uint16_t raw_water)
+void pp_moisture_set_calibration(uint16_t raw_air, uint16_t raw_water)
 {
     s_raw_air   = raw_air;
     s_raw_water = raw_water;
     ESP_LOGI(TAG, "calibration: air(dry)=%u water(wet)=%u", raw_air, raw_water);
 }
 
-int moisture_read_percent(void)
+int pp_moisture_read_percent(void)
 {
     if (!s_enabled || !s_channel_ready) {
         s_ok = false;
@@ -258,25 +258,25 @@ int moisture_read_percent(void)
     return pct;
 }
 
-bool moisture_ok(void)
+bool pp_moisture_ok(void)
 {
     return s_ok;
 }
 
-uint16_t moisture_last_raw(void)
+uint16_t pp_moisture_last_raw(void)
 {
     return s_last_raw;
 }
 
 #else  /* !CONFIG_PLANT_PUMP_ENABLE_MOISTURE — no-op stubs so app_main/scheduler still link */
 
-esp_err_t moisture_init(void)                                 { return ESP_OK; }
-void      moisture_on_mode_change(pump_mode_t m)              { (void)m; }
-void      moisture_set_enabled(bool en)                       { (void)en; }
-bool      moisture_is_enabled(void)                           { return false; }
-void      moisture_set_calibration(uint16_t air, uint16_t w)  { (void)air; (void)w; }
-int       moisture_read_percent(void)                         { return -1; }
-bool      moisture_ok(void)                                   { return false; }
-uint16_t  moisture_last_raw(void)                             { return 0; }
+esp_err_t pp_moisture_init(void)                                 { return ESP_OK; }
+void      pp_moisture_on_mode_change(pump_mode_t m)              { (void)m; }
+void      pp_moisture_set_enabled(bool en)                       { (void)en; }
+bool      pp_moisture_is_enabled(void)                           { return false; }
+void      pp_moisture_set_calibration(uint16_t air, uint16_t w)  { (void)air; (void)w; }
+int       pp_moisture_read_percent(void)                         { return -1; }
+bool      pp_moisture_ok(void)                                   { return false; }
+uint16_t  pp_moisture_last_raw(void)                             { return 0; }
 
 #endif /* CONFIG_PLANT_PUMP_ENABLE_MOISTURE */

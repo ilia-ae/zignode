@@ -107,7 +107,7 @@ static void button_task(void *arg)
 
         if (long_press) {
             ESP_LOGW(TAG, "long-press (%dms) -> factory reset", BUTTON_LONGPRESS_MS);
-            status_led_set(LED_STATE_CONFIG);            /* magenta, made briefly visible */
+            pp_status_led_set(LED_STATE_CONFIG);            /* magenta, made briefly visible */
             vTaskDelay(pdMS_TO_TICKS(CONFIG_LED_HOLD_MS));
             pp_request_factory_reset();                      /* leaves network, erases NVS, reboots */
             continue;                                    /* unreachable (device reboots) */
@@ -130,31 +130,31 @@ static void button_task(void *arg)
             /* release-echo/noise inside the window: keep watching */
         }
 
-        status_led_blue_flash();   /* acknowledge the accepted gesture */
+        pp_status_led_blue_flash();   /* acknowledge the accepted gesture */
 
         if (double_click) {
-            bool en = !scheduler_is_enabled();
+            bool en = !pp_scheduler_is_enabled();
             ESP_LOGI(TAG, "double-press -> auto-water %s", en ? "ON" : "OFF");
-            scheduler_set_enabled(en);
-            g_settings.auto_enabled = en;   /* persist so it survives reboot (matches the Zigbee path) */
-            pump_settings_save_field();
-            pp_notify_auto(scheduler_is_enabled());
+            pp_scheduler_set_enabled(en);
+            pp_g_settings.auto_enabled = en;   /* persist so it survives reboot (matches the Zigbee path) */
+            pp_pump_settings_save_field();
+            pp_notify_auto(pp_scheduler_is_enabled());
             /* the second press is still held; its release wakes the idle loop, where the
              * debounce guard sees "not pressed" and discards it — no spurious action. */
         } else {
             /* single short press -> TOGGLE the pump on/off (persistent state, not a timed
-             * pulse): each press flips the relay and it holds. pump_set() fires the state
+             * pulse): each press flips the relay and it holds. pp_pump_set() fires the state
              * callback -> RGB cyan/idle + Zigbee report, so HA and the LED track it live.
              * The max-runtime safety cap still auto-stops a forgotten ON, and min-off /
-             * dry-run guards inside pump_set() still apply. */
-            bool on = !pump_is_on();
+             * dry-run guards inside pp_pump_set() still apply. */
+            bool on = !pp_pump_is_on();
             ESP_LOGI(TAG, "short-press -> pump %s", on ? "ON" : "OFF");
-            pump_set(on);
+            pp_pump_set(on);
         }
     }
 }
 
-esp_err_t button_init(void)
+esp_err_t pp_button_init(void)
 {
     if (s_edge_q) return ESP_OK;   /* idempotent */
 

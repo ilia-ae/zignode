@@ -27,13 +27,13 @@ typedef struct {
 } pump_settings_t;
 
 /* Shared in-RAM settings snapshot, owned by nvs_store. Mutate a field then call
- * pump_settings_save_field() to persist (used by the Zigbee handler + button). */
-extern pump_settings_t g_settings;
+ * pp_pump_settings_save_field() to persist (used by the Zigbee handler + button). */
+extern pump_settings_t pp_g_settings;
 
-void nvs_store_init(void);   /* nvs_flash_init() (default partition) + prepare g_settings */
-/* Loads persisted settings into g_settings (defaults for missing fields) and copies to *out. */
-void pump_settings_load(pump_settings_t *out);
-/* Copies *s into g_settings (if non-NULL) and persists g_settings. */
-void pump_settings_save(const pump_settings_t *s);
-/* Persists the current g_settings snapshot. */
-void pump_settings_save_field(void);
+void pp_nvs_store_init(void);   /* nvs_flash_init() (default partition) + prepare pp_g_settings */
+/* Loads persisted settings into pp_g_settings (defaults for missing fields) and copies to *out. */
+void pp_pump_settings_load(pump_settings_t *out);
+/* Copies *s into pp_g_settings (if non-NULL) and persists pp_g_settings. */
+void pp_pump_settings_save(const pump_settings_t *s);
+/* Persists the current pp_g_settings snapshot. */
+void pp_pump_settings_save_field(void);

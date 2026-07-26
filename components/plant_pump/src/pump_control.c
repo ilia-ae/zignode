@@ -6,7 +6,7 @@
  * registered state callback is NEVER invoked while s_lock is held. Each mutator takes
  * the lock, mutates, snapshots {on,flags,cb}, RELEASES the lock, then fires the callback.
  * The callback path reaches into the Zigbee stack (esp_zb_lock_acquire); firing it under
- * s_lock would invert lock order against the Zigbee task (which takes s_lock via pump_set
+ * s_lock would invert lock order against the Zigbee task (which takes s_lock via pp_pump_set
  * while holding the esp_zb lock) and could deadlock with the pump physically ON.
  *
  * SPDX-License-Identifier: MIT
@@ -111,7 +111,7 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
             return ESP_ERR_INVALID_STATE;
         }
         /* min-off cooldown: protects the motor/relay from rapid AUTO cycling. Deliberate
-         * MANUAL control (button / HA, via pump_set) passes ignore_cooldown so a user can
+         * MANUAL control (button / HA, via pp_pump_set) passes ignore_cooldown so a user can
          * freely toggle ON->OFF->ON without waiting out min_off_time. (skip if never ran yet) */
         if (!ignore_cooldown && s_off_since_us != 0 &&
             (now - s_off_since_us) < (int64_t)s_min_off_time * 1000000LL) {
@@ -165,7 +165,7 @@ static void maxrun_cb(void *arg)
 
 /* ---- public API ---- */
 
-esp_err_t pump_control_init(void)
+esp_err_t pp_pump_control_init(void)
 {
     if (s_lock) return ESP_OK;   /* idempotent */
 
@@ -204,7 +204,7 @@ esp_err_t pump_control_init(void)
     return ESP_OK;
 }
 
-esp_err_t pump_set_mode(pump_mode_t mode)
+esp_err_t pp_pump_set_mode(pump_mode_t mode)
 {
     bool on; uint8_t fl; pump_state_cb_t cb; bool changed = false;
 
@@ -223,13 +223,13 @@ esp_err_t pump_set_mode(pump_mode_t mode)
     return ESP_OK;
 }
 
-pump_mode_t pump_get_mode(void)
+pump_mode_t pp_pump_get_mode(void)
 {
     LOCK(); pump_mode_t m = s_mode; UNLOCK();
     return m;
 }
 
-esp_err_t pump_set(bool on_req)
+esp_err_t pp_pump_set(bool on_req)
 {
     bool on; uint8_t fl; pump_state_cb_t cb;
 
@@ -243,7 +243,7 @@ esp_err_t pump_set(bool on_req)
     return r;
 }
 
-esp_err_t pump_run_for(uint16_t run_s)
+esp_err_t pp_pump_run_for(uint16_t run_s)
 {
     bool on; uint8_t fl; pump_state_cb_t cb;
     esp_err_t r;
@@ -265,13 +265,13 @@ esp_err_t pump_run_for(uint16_t run_s)
     return r;
 }
 
-bool pump_is_on(void)
+bool pp_pump_is_on(void)
 {
     LOCK(); bool on = s_on; UNLOCK();
     return on;
 }
 
-void pump_set_max_runtime_s(uint16_t s)
+void pp_pump_set_max_runtime_s(uint16_t s)
 {
     LOCK();
     if (s > HARD_MAX_RUNTIME_CEILING_S) s = HARD_MAX_RUNTIME_CEILING_S;
@@ -279,18 +279,18 @@ void pump_set_max_runtime_s(uint16_t s)
     UNLOCK();
 }
 
-uint16_t pump_get_max_runtime_s(void)
+uint16_t pp_pump_get_max_runtime_s(void)
 {
     LOCK(); uint16_t s = s_max_runtime_s; UNLOCK();
     return s;
 }
 
-void pump_set_min_off_time_s(uint16_t s)
+void pp_pump_set_min_off_time_s(uint16_t s)
 {
     LOCK(); s_min_off_time = s; UNLOCK();
 }
 
-uint16_t pump_remaining_s(void)
+uint16_t pp_pump_remaining_s(void)
 {
     LOCK();
     uint16_t rem = 0;
@@ -302,13 +302,13 @@ uint16_t pump_remaining_s(void)
     return rem;
 }
 
-uint8_t pump_status_flags(void)
+uint8_t pp_pump_status_flags(void)
 {
     LOCK(); uint8_t f = s_flags; UNLOCK();
     return f;
 }
 
-void pump_set_run_permitted(bool permitted, bool force_off)
+void pp_pump_set_run_permitted(bool permitted, bool force_off)
 {
     bool on = false; uint8_t fl = 0; pump_state_cb_t cb = NULL; bool fire = false;
 
@@ -330,7 +330,7 @@ void pump_set_run_permitted(bool permitted, bool force_off)
     if (fire && cb) cb(on, fl);
 }
 
-void pump_register_state_cb(pump_state_cb_t cb)
+void pp_pump_register_state_cb(pump_state_cb_t cb)
 {
     LOCK(); s_cb = cb; UNLOCK();
 }

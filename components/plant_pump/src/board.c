@@ -13,7 +13,7 @@
 
 static const char *TAG = "board";
 
-esp_err_t board_early_init(void)
+esp_err_t pp_board_early_init(void)
 {
 #if defined(BOARD_HAS_RF_SWITCH)
     /* XIAO ESP32-C6: the on-board FM8625H RF switch is UN-powered at reset. Pure
