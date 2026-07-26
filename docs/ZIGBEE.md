@@ -54,10 +54,10 @@ All attributes live on **EP10**. Read/write unless noted.
 |---------|----------|--------|------------|---------|
 | 0x0000 | uint16 (0x21) | R/W | `max_runtime_s` | Max pump runtime, safety cap (clamped ≤ 3600 s in firmware) |
 | 0x0001 | uint16 (0x21) | R/W | `min_off_time_s` | Min off/cooldown between runs |
-| 0x0002 | uint8 (0x20)  | R/W | `dry_threshold_pct` | Start auto-water below this soil % |
-| 0x0003 | uint8 (0x20)  | R/W | `wet_threshold_pct` | Stop auto-water above this soil % |
-| 0x0004 | uint32 (0x23) | R/W | `auto_interval_s` | Interval between auto-water cycles |
-| 0x0005 | uint16 (0x21) | R/W | `auto_duration_s` | Auto-water pulse duration |
+| 0x0002 | uint8 (0x20)  | R/W | `dry_threshold_pct` | *Legacy* — start below this soil % (see note) |
+| 0x0003 | uint8 (0x20)  | R/W | `wet_threshold_pct` | *Legacy* — stop above this soil % (see note) |
+| 0x0004 | uint32 (0x23) | R/W | `auto_interval_s` | *Legacy* — interval between auto-water cycles |
+| 0x0005 | uint16 (0x21) | R/W | `auto_duration_s` | *Legacy* — auto-water pulse duration |
 | 0x0006 | uint16 (0x21) | R/W | `moist_raw_air` | Dry (air) ADC calibration point |
 | 0x0007 | uint16 (0x21) | R/W | `moist_raw_water` | Wet (water) ADC calibration point |
 | 0x0008 | uint8 (0x20)  | **R/O** | `status_flags` | Pump status flags bitmask (diagnostic; see `pump_control.h` `PUMP_FLAG_*`) |
@@ -68,13 +68,94 @@ All attributes live on **EP10**. Read/write unless noted.
 | 0x000D | uint32 (0x23) | **R/O** | `evtlog_entry` | Packed selected event = `(type << 24) \| (boot << 16) \| arg` |
 | 0x000E | uint32 (0x23) | **R/O** | `evtlog_time` | `uptime_s` of the selected event |
 
-Writing a config attribute updates the live setting **and** persists it to NVS, with three
+**Watering engine — moisture ingest and diagnostics** (`0x000F` is left as a deliberate gap):
+
+| Attr ID | ZCL type | Access | Z2M entity | Meaning |
+|---------|----------|--------|------------|---------|
+| 0x0010 | uint8 (0x20) | R/W | `ext_moisture` | Home Assistant writes 0–100 here. **> 100 (send 255) invalidates the source** — send it when your sensor goes unavailable, because 0 reads as bone dry |
+| 0x0011 | uint8 (0x20) | **R/O** | `moisture_age_min` | Age of the effective reading in minutes; 255 = nothing usable |
+| 0x0012 | uint8 (0x20) | **R/O** | `moisture_effective` | The value the engine would act on right now; 255 = none |
+| 0x0013 | uint8 (0x20) | **R/O** | `moisture_source` | 0 = on-board ADC, 1 = HA write, 2 = bound Zigbee sensor |
+| 0x0014 | uint8 (0x20) | **R/O** | `engine_state` | `pp_we_state_t`: 0 idle, 1 pulsing, 2 soaking, 3 standing down for a manual run |
+| 0x0015 | uint8 (0x20) | **R/O** | `engine_veto` | `pp_we_veto_t` — *why nothing happened*. 7 = moisture stale (the fail-closed refusal) |
+| 0x0016 | uint16 (0x21) | **R/O** | `today_run_s` | Automation pump-seconds used today (persisted; a reboot does not refill it) |
+| 0x0017 | uint8 (0x20) | **R/O** | `today_runs` | Automation cycles started today (persisted) |
+
+**Watering program — global limits.** These bound every rule, so they are the safety envelope:
+
+| Attr ID | ZCL type | Access | Z2M entity | Meaning |
+|---------|----------|--------|------------|---------|
+| 0x0020 | uint16 (0x21) | R/W | `daily_budget_s` | Total automatic pump-seconds allowed per day (default 120) |
+| 0x0021 | uint8 (0x20) | R/W | `daily_max_runs` | Maximum automatic cycles per day (default 6) |
+| 0x0022 | uint16 (0x21) | R/W | `global_min_gap_min` | Minutes between **any** two automatic cycles (default 30) |
+| 0x0023 | uint16 (0x21) | R/W | `moist_max_age_min` | A reading older than this is stale (default 180) |
+| 0x0024 | uint8 (0x20) | R/W | `active_profile` | 0–3. A rule runs only if its profile bit is set |
+| 0x0025 | uint8 (0x20) | R/W | `program_flags` | bit0 `ALLOW_NO_MOISTURE` (**fail-open — off by default**), bit1 `RESUME_CYCLE` |
+| 0x0026 | uint16 (0x21) | R/W | `boot_grace_s` | Do nothing for this long after a reboot (default 120) |
+| 0x0027 | uint32 (0x23) | **R/O** | `program_serial` | Increments on every accepted program write — poll it to confirm an edit landed. Counts from 0 at boot |
+
+**Rule editor — a cursor over the 8-rule table** (`0x0030`–`0x0042`). Write `rule_select` to
+load a slot into a **staging** copy; field writes change staging only, so the engine can never
+act on a half-written rule. `rule_valid` refreshes on every field write, so HA sees the
+validator's verdict *before* committing.
+
+| Attr ID | ZCL type | Access | Z2M entity | Meaning |
+|---------|----------|--------|------------|---------|
+| 0x0030 | uint8 (0x20) | R/W | `rule_select` | Which slot (0–7) the fields below refer to; writing it reloads staging |
+| 0x0031 | uint8 (0x20) | R/W | `rule_enabled` | Rule on/off |
+| 0x0032 | uint8 (0x20) | R/W | `rule_trigger` | 0 disabled, 1 time of day, 2 every N minutes, 3 moisture below, 4 on demand |
+| 0x0033 | uint8 (0x20) | R/W | `rule_action` | 0 nothing, 1 single pulse, 2 soak loop |
+| 0x0034 | uint8 (0x20) | R/W | `rule_profiles` | Profile bitmask; 15 = always |
+| 0x0035 | uint16 (0x21) | R/W | `rule_tod_min` | Local minutes past midnight (needs a clock) |
+| 0x0036 | uint8 (0x20) | R/W | `rule_dow_mask` | bit0 = Monday … bit6 = Sunday |
+| 0x0037 | uint16 (0x21) | R/W | `rule_every_min` | Period for the every-N-minutes trigger |
+| 0x0038 | uint16 (0x21) | R/W | `rule_min_gap_min` | Minimum gap between two runs **of this rule** |
+| 0x0039 | uint16 (0x21) | R/W | `rule_budget_s` | This rule's own daily budget (0 = global only) |
+| 0x003A | uint8 (0x20) | R/W | `rule_cond_flags` | bit0 moisture below, bit1 time window, bit2 rule min-gap, bit3 rule budget, bit4 require clock, bit5 require a fresh reading |
+| 0x003B | uint8 (0x20) | R/W | `rule_moist_below` | Water only below this soil % |
+| 0x003C | uint8 (0x20) | R/W | `rule_moist_stop` | Stop a soak loop above this soil %; 100 = no wet target |
+| 0x003D | uint16 (0x21) | R/W | `rule_pulse_s` | One pulse length (still clamped by `max_runtime_s`) |
+| 0x003E | uint16 (0x21) | R/W | `rule_soak_s` | Wait between soak pulses |
+| 0x003F | uint8 (0x20) | R/W | `rule_max_pulses` | Maximum pulses in one soak cycle |
+| 0x0040 | uint8 (0x20) | **W/O** | `rule_commit` | 1 = validate + store, 2 = discard the edits, 3 = delete the slot |
+| 0x0041 | uint8 (0x20) | **R/O** | `rule_valid` | Validator verdict for the staged rule: 0 = ok, non-zero = would be rejected |
+| 0x0042 | uint8 (0x20) | **W/O** | `run_rule_now` | Run rule *i* once now (**every** gate still applies); 255 = abort the running cycle |
+
+Writing a config attribute updates the live setting **and** persists it to NVS, with these
 exceptions: `0x0009 pump_mode` is applied via `pump_set_mode` (and persisted); `0x000A ir_nec`
 is a **command-style** attribute — writing it transmits one NEC frame on the IR LED and is
-**not** persisted; and `0x000C evtlog_select` is a **cursor** — writing it selects an event
-from the log and refreshes 0x000B/0x000D/0x000E, but is not itself a stored setting. `0x0008`
-is a read-only diagnostic mirror of the pump's `PUMP_FLAG_*` bitmask (maxrun-tripped /
-cooldown / dry-run-block / …).
+**not** persisted; `0x000C evtlog_select` is a **cursor** — writing it selects an event from
+the log and refreshes 0x000B/0x000D/0x000E, but is not itself a stored setting; `0x0010
+ext_moisture` is a transient reading, not a setting; and the rule fields `0x0031`–`0x003F`
+land in staging until `rule_commit`. `0x0008` is a read-only diagnostic mirror of the pump's
+`PUMP_FLAG_*` bitmask (maxrun-tripped / cooldown / dry-run-block / …).
+
+The legacy tuning attributes `0x0002`–`0x0005` are **storage only** since firmware v1.1: the
+watering engine reads its schedule from the rule table, not from these. They are kept so an
+older Home Assistant setup does not break, and rule 0 is seeded from them once on upgrade
+(**disabled**, so nothing starts watering by itself after a firmware update).
+
+### Editing a rule in one shot
+
+Doing it attribute-by-attribute is slow and leaves the slot half-edited if a write drops, so
+the Z2M converter also accepts a whole rule as JSON on the `rule_write` entity:
+
+```
+mosquitto_pub -t 'zigbee2mqtt/Pump ilia.ae/set' -m '{"rule_write":{
+  "index":2, "trigger":3, "action":2, "profiles":15,
+  "moist_below":30, "moist_stop":45, "cond_flags":33,
+  "pulse_s":15, "soak_s":300, "max_pulses":4,
+  "min_gap_min":60, "budget_s":120, "enabled":1}}'
+```
+
+The converter selects the slot, stages only the fields you listed, **reads `rule_valid` and
+refuses to commit if the device rejects the rule**, then commits and reads every field back.
+Add `"commit": false` to stage without saving. `docs/home-assistant/plant_pump_program.yaml`
+wraps this in `script.plant_pump_write_rule` with proper HA field selectors.
+
+> One converter object per property, deliberately: Zigbee2MQTT skips a converter it has already
+> invoked for the same `/set` message, so a single converter covering every key would write only
+> the **first** key of a multi-field payload and drop the rest silently.
 
 ### Pump mode (attr `0x0009`)
 

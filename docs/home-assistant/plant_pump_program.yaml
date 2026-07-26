@@ -1,0 +1,339 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Ilia Arestov
+#
+# plant_pump_program.yaml — drive the ON-DEVICE watering program from Home Assistant.
+#
+# WHY THIS EXISTS
+#   Since firmware v1.1 the pump evaluates its own watering program (8 rules, 4 profiles,
+#   daily budgets, soak cycles) and waters correctly with Home Assistant switched off.
+#   That leaves HA two jobs:
+#     1. writing rules            -> script.plant_pump_write_rule (one MQTT message per rule)
+#     2. feeding soil moisture    -> automation "Plant pump - feed soil moisture", below
+#   The older plant_pump_schedule.yaml blueprint drives the pump switch from HA instead;
+#   use it only if you deliberately want the schedule to live in HA. The two can coexist:
+#   manual/HA commands always outrank the device's own automation.
+#
+# INSTALL
+#   1. configuration.yaml:  homeassistant: { packages: !include_dir_named packages }
+#   2. Copy this file to    config/packages/plant_pump_program.yaml
+#   3. Edit the anchor and the sensor entity marked "EDIT ME", then
+#      Developer tools -> YAML -> Reload all YAML configuration.
+#
+# FIELD MEANINGS (mirrors components/plant_pump/src/private_include/watering_program.h)
+#   trigger    0 disabled | 1 time of day | 2 every N minutes | 3 moisture below | 4 on demand
+#   action     0 nothing  | 1 single pulse | 2 soak loop (pulse -> wait -> re-check)
+#   profiles   bitmask, bit0..bit3 = profile 0..3. A rule only runs while the device's
+#              active_profile bit is set, so profiles = 15 means "always".
+#   dow_mask   bitmask, bit0 = Monday .. bit6 = Sunday (127 = every day)
+#   cond_flags bit0  moisture below moist_below      (1)
+#              bit1  only inside a time window       (2)
+#              bit2  honour this rule's min_gap_min  (4)
+#              bit3  honour this rule's budget_s     (8)
+#              bit4  require a wall clock           (16)
+#              bit5  require a FRESH reading        (32)   <- keep this set with bit0
+#              A moisture rule without a fresh reading NEVER waters (fail-closed), and
+#              bit5 makes that refusal explicit rather than implied.
+#
+# SAFETY
+#   Nothing here can over-water: every start still goes through the firmware's
+#   max_runtime_s watchdog, min_off_time_s cooldown, daily budget and run count.
+#   The device also refuses a rule its own validator rejects, and the converter refuses
+#   to commit one, so a bad rule is never made live.
+
+script:
+  # ── Write (or edit) one rule in a single MQTT message ───────────────────────────────
+  # Only the fields you fill in are changed; everything else keeps its stored value.
+  # The converter selects the slot, stages the fields, asks the device's validator for a
+  # verdict and only then commits — so a rejected rule leaves the running program alone.
+  plant_pump_write_rule:
+    alias: Plant pump - write watering rule
+    mode: queued
+    max: 8
+    fields:
+      index:
+        name: Rule slot
+        description: Which of the 8 rule slots to write.
+        required: true
+        selector: {number: {min: 0, max: 7, mode: box}}
+      enabled:
+        name: Enabled
+        selector: {boolean:}
+      # Named trigger_type / action_type on purpose: `trigger` and `action` are both
+      # meaningful words in HA's own script syntax, and shadowing them inside a template
+      # is a debugging trap that costs an hour to find.
+      trigger_type:
+        name: Trigger
+        selector:
+          select:
+            options:
+              - {value: "0", label: Disabled}
+              - {value: "1", label: Time of day}
+              - {value: "2", label: Every N minutes}
+              - {value: "3", label: Moisture below}
+              - {value: "4", label: On demand only}
+      action_type:
+        name: Action
+        selector:
+          select:
+            options:
+              - {value: "0", label: Nothing}
+              - {value: "1", label: Single pulse}
+              - {value: "2", label: "Soak loop (pulse, wait, re-check)"}
+      profiles:
+        name: Profile bitmask
+        description: 15 = active in every profile.
+        selector: {number: {min: 0, max: 15, mode: box}}
+      tod_min:
+        name: Time of day (minutes past midnight)
+        selector: {number: {min: 0, max: 1439, mode: box}}
+      dow_mask:
+        name: Weekday bitmask
+        description: 127 = every day. bit0 = Monday.
+        selector: {number: {min: 0, max: 127, mode: box}}
+      every_min:
+        name: Every N minutes
+        selector: {number: {min: 0, max: 10080, unit_of_measurement: min, mode: box}}
+      min_gap_min:
+        name: Minimum gap for this rule
+        selector: {number: {min: 0, max: 10080, unit_of_measurement: min, mode: box}}
+      budget_s:
+        name: Daily budget for this rule
+        selector: {number: {min: 0, max: 3600, unit_of_measurement: s, mode: box}}
+      cond_flags:
+        name: Condition flags
+        description: See the header comment. 33 = moisture below + require a fresh reading.
+        selector: {number: {min: 0, max: 63, mode: box}}
+      moist_below:
+        name: Water below this moisture
+        selector: {number: {min: 0, max: 100, unit_of_measurement: "%", mode: box}}
+      moist_stop:
+        name: Stop a soak loop above this moisture
+        description: 100 = no wet target, stop on the pulse count instead.
+        selector: {number: {min: 0, max: 100, unit_of_measurement: "%", mode: box}}
+      pulse_s:
+        name: Pulse length
+        selector: {number: {min: 0, max: 3600, unit_of_measurement: s, mode: box}}
+      soak_s:
+        name: Soak wait between pulses
+        selector: {number: {min: 0, max: 3600, unit_of_measurement: s, mode: box}}
+      max_pulses:
+        name: Maximum pulses per soak cycle
+        selector: {number: {min: 0, max: 20, mode: box}}
+    sequence:
+      - variables:
+          # EDIT ME: the pump's Zigbee2MQTT friendly name. Every other script reuses this
+          # anchor, so this is the only line to change.
+          pump_topic: &pump_topic "zigbee2mqtt/Pump ilia.ae"
+          payload: >-
+            {%- set given = {
+                 'enabled':     (1 if enabled else 0) if enabled is defined else none,
+                 'trigger':     trigger_type | default(none),
+                 'action':      action_type  | default(none),
+                 'profiles':    profiles    | default(none),
+                 'tod_min':     tod_min     | default(none),
+                 'dow_mask':    dow_mask    | default(none),
+                 'every_min':   every_min   | default(none),
+                 'min_gap_min': min_gap_min | default(none),
+                 'budget_s':    budget_s    | default(none),
+                 'cond_flags':  cond_flags  | default(none),
+                 'moist_below': moist_below | default(none),
+                 'moist_stop':  moist_stop  | default(none),
+                 'pulse_s':     pulse_s     | default(none),
+                 'soak_s':      soak_s      | default(none),
+                 'max_pulses':  max_pulses  | default(none) } -%}
+            {%- set ns = namespace(parts=['"index":' ~ (index | int)]) -%}
+            {%- for k, v in given.items() if v is not none -%}
+              {%- set ns.parts = ns.parts + ['"' ~ k ~ '":' ~ (v | int)] -%}
+            {%- endfor -%}
+            {"rule_write":{ {{- ns.parts | join(',') -}} }}
+      # The converter stages the fields, checks the device's validator, commits and then
+      # reads every rule_* field back on its own — so there is nothing to poll here. If the
+      # device rejects the rule, this action fails loudly and nothing was committed.
+      - action: mqtt.publish
+        data:
+          topic: "{{ pump_topic }}/set"
+          payload: "{{ payload }}"
+
+  # ── Delete a rule (blank the slot) ─────────────────────────────────────────────────
+  plant_pump_delete_rule:
+    alias: Plant pump - delete watering rule
+    mode: queued
+    fields:
+      index:
+        name: Rule slot
+        required: true
+        selector: {number: {min: 0, max: 7, mode: box}}
+    sequence:
+      - variables: {pump_topic: *pump_topic}
+      - action: mqtt.publish
+        data:
+          topic: "{{ pump_topic }}/set"
+          payload: '{"rule_select": {{ index | int }}}'
+      - delay: {seconds: 2}
+      - action: mqtt.publish
+        data: {topic: "{{ pump_topic }}/set", payload: '{"rule_commit": 3}'}
+
+  # ── Run a rule once, right now ─────────────────────────────────────────────────────
+  # Every safety gate still applies (cooldown, budgets, moisture freshness), so this is
+  # "ask nicely", not "force on". Use the pump switch for a genuine manual override.
+  plant_pump_run_rule_now:
+    alias: Plant pump - run rule now
+    mode: single
+    fields:
+      index:
+        name: Rule slot
+        required: true
+        selector: {number: {min: 0, max: 7, mode: box}}
+    sequence:
+      - variables: {pump_topic: *pump_topic}
+      - action: mqtt.publish
+        data:
+          topic: "{{ pump_topic }}/set"
+          payload: '{"run_rule_now": {{ index | int }}}'
+
+  plant_pump_abort_cycle:
+    alias: Plant pump - abort the running cycle
+    mode: single
+    sequence:
+      - variables: {pump_topic: *pump_topic}
+      - action: mqtt.publish
+        data: {topic: "{{ pump_topic }}/set", payload: '{"run_rule_now": 255}'}
+
+  # ── Feed a soil-moisture reading to the device ─────────────────────────────────────
+  # 255 means "I have no valid reading". Send it whenever the sensor goes unavailable:
+  # sending 0 instead would read as bone dry and could trigger watering.
+  plant_pump_feed_moisture:
+    alias: Plant pump - feed soil moisture
+    mode: queued
+    max: 10
+    fields:
+      value:
+        name: Moisture percent
+        description: 0-100, or 255 to invalidate.
+        required: true
+        selector: {number: {min: 0, max: 255, mode: box}}
+    sequence:
+      - variables: {pump_topic: *pump_topic}
+      - action: mqtt.publish
+        data:
+          topic: "{{ pump_topic }}/set"
+          payload: '{"ext_moisture": {{ value | int }}}'
+
+  # ── Global limits (the safety envelope every rule obeys) ───────────────────────────
+  plant_pump_set_limits:
+    alias: Plant pump - set global limits
+    mode: single
+    fields:
+      daily_budget_s:
+        name: Daily pump-second budget
+        selector: {number: {min: 0, max: 3600, unit_of_measurement: s, mode: box}}
+      daily_max_runs:
+        name: Maximum automatic cycles per day
+        selector: {number: {min: 0, max: 50, mode: box}}
+      global_min_gap_min:
+        name: Minimum gap between ANY two cycles
+        selector: {number: {min: 0, max: 10080, unit_of_measurement: min, mode: box}}
+      moist_max_age_min:
+        name: A reading older than this is stale
+        selector: {number: {min: 1, max: 10080, unit_of_measurement: min, mode: box}}
+      boot_grace_s:
+        name: Do nothing for this long after a reboot
+        selector: {number: {min: 0, max: 3600, unit_of_measurement: s, mode: box}}
+      active_profile:
+        name: Active profile
+        selector: {number: {min: 0, max: 3, mode: box}}
+      automation_enabled:
+        name: Master switch for the device's own automation
+        selector: {boolean:}
+    sequence:
+      - variables:
+          pump_topic: *pump_topic
+          payload: >-
+            {%- set given = {
+                 'daily_budget_s':     daily_budget_s     | default(none),
+                 'daily_max_runs':     daily_max_runs     | default(none),
+                 'global_min_gap_min': global_min_gap_min | default(none),
+                 'moist_max_age_min':  moist_max_age_min  | default(none),
+                 'boot_grace_s':       boot_grace_s       | default(none),
+                 'active_profile':     active_profile     | default(none) } -%}
+            {%- set ns = namespace(parts=[]) -%}
+            {%- for k, v in given.items() if v is not none -%}
+              {%- set ns.parts = ns.parts + ['"' ~ k ~ '":' ~ (v | int)] -%}
+            {%- endfor -%}
+            {%- if automation_enabled is defined -%}
+              {%- set ns.parts = ns.parts +
+                  ['"state_auto":"' ~ ('ON' if automation_enabled else 'OFF') ~ '"'] -%}
+            {%- endif -%}
+            { {{- ns.parts | join(',') -}} }
+      - condition: template
+        value_template: "{{ payload != '{}' }}"     # nothing filled in -> send nothing
+      - action: mqtt.publish
+        data: {topic: "{{ pump_topic }}/set", payload: "{{ payload }}"}
+
+automation:
+  # ── The hybrid brain: HA's sensors, the device's decisions ─────────────────────────
+  # The pump keeps a timestamp per moisture source and refuses to act on a stale one, so
+  # this must re-push periodically as well as on change — otherwise the reading ages out
+  # (moist_max_age_min, 180 min by default) and every moisture rule stops firing.
+  - id: plant_pump_feed_soil_moisture
+    alias: Plant pump - feed soil moisture
+    mode: queued
+    max: 10
+    variables:
+      # EDIT ME: your real soil sensor. Three EFEKTA probes in one pot? Pick the one whose
+      # reading actually tracks watering and keep the others as a cross-check. Keep this in
+      # step with the state trigger below — YAML anchors cannot reach inside a template, so
+      # the entity id genuinely has to appear twice.
+      soil_sensor: sensor.plant_soil_moisture
+    triggers:
+      - trigger: state
+        entity_id: sensor.plant_soil_moisture
+      - trigger: time_pattern
+        minutes: "/10"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - action: script.plant_pump_feed_moisture
+        data:
+          value: >-
+            {%- set s = states(soil_sensor) -%}
+            {{- 255 if s in ['unknown', 'unavailable', 'none', ''] else
+                [[s | float(-1) | round(0), 0] | max, 100] | min | int -}}
+
+template:
+  # Raw enum numbers are unreadable in a dashboard; these mirror pp_we_state_t and
+  # pp_we_veto_t from watering_engine.h.
+  - sensor:
+      - name: Plant pump engine state
+        unique_id: plant_pump_engine_state_text
+        icon: mdi:state-machine
+        state: >-
+          {%- set v = states('sensor.pump_ilia_ae_engine_state') | int(-1) -%}
+          {{- {0: 'Idle', 1: 'Pulsing', 2: 'Soaking', 3: 'Standing down (manual)'}
+              .get(v, 'Unknown') -}}
+      - name: Plant pump last veto
+        unique_id: plant_pump_engine_veto_text
+        icon: mdi:hand-back-left
+        state: >-
+          {%- set v = states('sensor.pump_ilia_ae_engine_veto') | int(-1) -%}
+          {{- {0:  'None - free to water',
+               1:  'Automation switched off',
+               2:  'Boot grace period',
+               3:  'Pump busy',
+               4:  'No usable rule',
+               5:  'Not due yet',
+               6:  'No wall clock',
+               7:  'Moisture reading stale (fail-closed)',
+               8:  'Soil not dry enough',
+               9:  'Minimum gap not elapsed',
+               10: 'Daily budget spent',
+               11: 'Rule budget spent',
+               12: 'Daily run limit reached',
+               13: 'Pump refused (cooldown or dry-run guard)'}.get(v, 'Unknown') -}}
+      - name: Plant pump moisture source
+        unique_id: plant_pump_moisture_source_text
+        icon: mdi:water-check
+        state: >-
+          {%- set v = states('sensor.pump_ilia_ae_moisture_source') | int(-1) -%}
+          {{- {0: 'On-board probe', 1: 'Home Assistant', 2: 'Bound Zigbee sensor'}
+              .get(v, 'Unknown') -}}

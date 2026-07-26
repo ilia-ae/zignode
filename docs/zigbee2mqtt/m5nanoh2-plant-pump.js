@@ -37,6 +37,9 @@ const CLUSTER = 0xFC00;                 // referenced by NUMBER, never by name
 // ZCL data types (must match the firmware attribute declarations)
 const T = {U8: 0x20, U16: 0x21, U32: 0x23};
 
+// Rule/enum/bitmap fields are plain unsigned ints on the wire; the firmware validates
+// ranges, so we expose them as numbers and let the HA script give them meaning.
+
 // The plain config attributes on EP10 / cluster 0xFC00. `pump_mode` (0x0009) is an enum and
 // is handled separately below. Access: ALL = read+write, STATE_GET = read-only (diagnostic),
 // SET = write-only (command-style).
@@ -55,6 +58,49 @@ const ATTRS = [
     {prop: 'evtlog_select',    id: 0x000C, type: T.U16, access: 'ALL', cat: 'config', min: 0, max: 1024, desc: 'Event-log cursor: write index i (0 = oldest) to select an event'},
     {prop: 'evtlog_entry',     id: 0x000D, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', desc: 'Packed selected event = (type << 24) | (boot << 16) | arg'},
     {prop: 'evtlog_time',      id: 0x000E, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', desc: 'Uptime (s) of the selected event'},
+
+    /* ---- watering engine: moisture ingest + diagnostics (0x0010..) ---- */
+    {prop: 'ext_moisture_pct',  id: 0x0010, type: T.U8,  access: 'SET',       cat: 'config',     min: 0, max: 255, desc: 'Home Assistant writes the soil moisture here (0-100). Write 255 when the sensor is UNAVAILABLE — writing 0 would read as bone dry and water the plant'},
+    {prop: 'moisture_age_min',  id: 0x0011, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Age of the moisture value the engine would use (255 = none)'},
+    {prop: 'moisture_effective',id: 0x0012, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Moisture the engine would use right now (255 = none/stale -> it will NOT water)'},
+    {prop: 'moisture_source',   id: 0x0013, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: '0 = on-board ADC, 1 = written by HA, 2 = bound Zigbee sensor'},
+    {prop: 'engine_state',      id: 0x0014, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: '0 idle, 1 pulsing, 2 soaking, 3 standing down for a manual run'},
+    {prop: 'engine_veto',       id: 0x0015, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Why nothing happened: 1 automation off, 2 boot grace, 3 pump busy, 4 no rule, 5 not due, 6 no clock, 7 moisture stale, 8 not dry, 9 min gap, 10 daily budget, 11 rule budget, 12 max runs, 13 blocked'},
+    {prop: 'today_run_s',       id: 0x0016, type: T.U16, access: 'STATE_GET', cat: 'diagnostic', unit: 's', desc: "Automation pump-seconds used in today's budget"},
+    {prop: 'today_runs',        id: 0x0017, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Automation cycles started today'},
+
+    /* ---- watering program: global limits (0x0020..) ---- */
+    {prop: 'daily_budget_s',    id: 0x0020, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 0, max: 3600, desc: 'Hard cap on automated pump-seconds per day — the backstop behind every rule'},
+    {prop: 'daily_max_runs',    id: 0x0021, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 50,   desc: 'Hard cap on automated cycles per day'},
+    {prop: 'global_min_gap_min',id: 0x0022, type: T.U16, access: 'ALL', cat: 'config', unit: 'min', min: 0, max: 1440, desc: 'Minimum gap between ANY two automated cycles'},
+    {prop: 'moist_max_age_min', id: 0x0023, type: T.U16, access: 'ALL', cat: 'config', unit: 'min', min: 1, max: 1440, desc: 'A moisture reading older than this is stale; rules that need moisture then refuse to water'},
+    {prop: 'active_profile',    id: 0x0024, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 3, desc: 'Which profile is active; a rule only runs if its profile mask includes it'},
+    {prop: 'program_flags',     id: 0x0025, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 3, desc: 'bit0 = allow watering WITHOUT a moisture reading (fail-open, dangerous), bit1 = resume an interrupted soak cycle after a reboot'},
+    {prop: 'boot_grace_s',      id: 0x0026, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 0, max: 3600, desc: 'No automation for this long after a boot'},
+    {prop: 'program_serial',    id: 0x0027, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', desc: 'Increments on every accepted program edit'},
+
+    /* ---- rule editor: cursor + staging + explicit commit (0x0030..) ----
+       Write rule_select = i, then the rule_* fields (they edit a STAGING copy only, so the
+       engine never sees a half-written rule), then rule_commit = 1 to apply. */
+    {prop: 'rule_select',       id: 0x0030, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 7, desc: 'Which rule (0-7) the rule_* fields below refer to. Writing this loads that rule into the editor'},
+    {prop: 'rule_enabled',      id: 0x0031, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 1, desc: 'Rule on/off (staged until rule_commit)'},
+    {prop: 'rule_trigger',      id: 0x0032, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 4, desc: '0 disabled, 1 time-of-day, 2 every N minutes, 3 moisture below, 4 on demand'},
+    {prop: 'rule_action',       id: 0x0033, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 2, desc: '0 nothing, 1 single pulse, 2 soak loop (pulse, wait, re-check)'},
+    {prop: 'rule_profiles',     id: 0x0034, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 15, desc: 'Profile bitmask: bit0 = profile 0 ... bit3 = profile 3'},
+    {prop: 'rule_tod_min',      id: 0x0035, type: T.U16, access: 'ALL', cat: 'config', unit: 'min', min: 0, max: 1439, desc: 'Time of day in minutes past midnight (needs a clock on the device)'},
+    {prop: 'rule_dow_mask',     id: 0x0036, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 127, desc: 'Weekday bitmask: bit0 = Monday ... bit6 = Sunday'},
+    {prop: 'rule_every_min',    id: 0x0037, type: T.U16, access: 'ALL', cat: 'config', unit: 'min', min: 0, max: 10080, desc: 'For the every-N-minutes trigger: how often to re-evaluate'},
+    {prop: 'rule_min_gap_min',  id: 0x0038, type: T.U16, access: 'ALL', cat: 'config', unit: 'min', min: 0, max: 10080, desc: 'Minimum gap between two runs OF THIS RULE'},
+    {prop: 'rule_budget_s',     id: 0x0039, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 0, max: 3600, desc: "This rule's own daily pump-second budget (0 = only the global one)"},
+    {prop: 'rule_cond_flags',   id: 0x003A, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 63, desc: 'Conditions: bit0 moisture below, bit1 time window, bit2 min gap, bit3 rule budget, bit4 require clock, bit5 require a fresh reading'},
+    {prop: 'rule_moist_below',  id: 0x003B, type: T.U8,  access: 'ALL', cat: 'config', unit: '%', min: 0, max: 100, desc: 'Water only when soil moisture is below this'},
+    {prop: 'rule_moist_stop',   id: 0x003C, type: T.U8,  access: 'ALL', cat: 'config', unit: '%', min: 0, max: 100, desc: 'Stop a soak loop once soil moisture is above this (100 = no target, stop on pulse count)'},
+    {prop: 'rule_pulse_s',      id: 0x003D, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 0, max: 3600, desc: 'How long one pump pulse runs (still clamped by max_runtime_s)'},
+    {prop: 'rule_soak_s',       id: 0x003E, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 0, max: 3600, desc: 'Wait between soak pulses so the water can spread'},
+    {prop: 'rule_max_pulses',   id: 0x003F, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 20, desc: 'Maximum pulses in one soak cycle'},
+    {prop: 'rule_commit',       id: 0x0040, type: T.U8,  access: 'SET', cat: 'config', min: 0, max: 3, desc: '1 = validate and save the edited rule, 2 = discard the edits, 3 = clear the slot'},
+    {prop: 'rule_valid',        id: 0x0041, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Validator verdict for the rule being edited: 0 = ok, non-zero = would be rejected'},
+    {prop: 'run_rule_now',      id: 0x0042, type: T.U8,  access: 'SET', cat: 'config', min: 0, max: 255, desc: 'Run rule i once now (every safety gate still applies); 255 = abort the running cycle'},
 ];
 
 const PUMP_MODE_ID = 0x0009;
@@ -94,28 +140,113 @@ const fzPumpConfigStr = {cluster: String(CLUSTER), type: ['readResponse', 'attri
 const writableKeys = ATTRS.filter((a) => a.access === 'ALL' || a.access === 'SET').map((a) => a.prop);
 const readableKeys = ATTRS.filter((a) => a.access === 'ALL' || a.access === 'STATE_GET').map((a) => a.prop);
 
-const tzPumpConfig = {
-    key: [...new Set([...writableKeys, ...readableKeys, 'pump_mode'])],
+const epOf = (meta) => meta.device.getEndpoint(PUMP_EP);
+const idOf = (prop) => byProp[prop].id;
+// Reading 20+ ids in one ZCL frame overflows a slow link, so read in groups of 8 and tolerate
+// a dropped chunk — the entity just keeps its previous value until the next read.
+const readChunked = async (ep, ids) => {
+    for (let i = 0; i < ids.length; i += 8) {
+        try { await ep.read(CLUSTER, ids.slice(i, i + 8)); } catch (err) { /* slow link */ }
+    }
+};
+// Every rule_* field the device will refresh when the cursor moves (write-only ones excluded).
+const ruleFieldIds = ATTRS.filter((a) => a.prop.startsWith('rule_') && a.access !== 'SET')
+                          .map((a) => a.id);
+
+const convertSetOne = async (entity, key, value, meta) => {
+    const ep = epOf(meta);
+    // The rule cursor: after selecting a rule, the device refreshes every rule_* field,
+    // so read them back or HA would keep showing the previously edited rule.
+    if (key === 'rule_select') {
+        await ep.write(CLUSTER, {[idOf('rule_select')]: {value: Number(value), type: T.U8}});
+        await readChunked(ep, ruleFieldIds);
+        return {state: {rule_select: Number(value)}};
+    }
+    if (key === 'pump_mode') {
+        const v = PUMP_MODE_LOOKUP[value];
+        if (v === undefined) throw new Error(`pump_mode must be one of ${Object.keys(PUMP_MODE_LOOKUP)}`);
+        await ep.write(CLUSTER, {[PUMP_MODE_ID]: {value: v, type: T.U8}});
+        return {state: {pump_mode: value}};
+    }
+    const a = byProp[key];
+    if (!a || (a.access !== 'ALL' && a.access !== 'SET')) return; // read-only -> nothing to write
+    const num = Number(value);
+    await ep.write(CLUSTER, {[a.id]: {value: num, type: a.type}});
+    // ir_nec and the command-style attributes are transient: don't echo a stale value into state
+    return a.access === 'SET' ? {state: {}} : {state: {[key]: num}};
+};
+
+const convertGetOne = async (entity, key, meta) => {
+    const ep = epOf(meta);
+    if (key === 'pump_mode') { await ep.read(CLUSTER, [PUMP_MODE_ID]); return; }
+    const a = byProp[key];
+    if (a && a.access !== 'SET') await ep.read(CLUSTER, [a.id]);
+};
+
+// ONE converter object per property, deliberately. Zigbee2MQTT remembers which converters it
+// already invoked for a single /set message and skips repeats (so that light_onoff_brightness
+// cannot fire once per key). A single converter carrying `key: [...every prop]` therefore writes
+// only the FIRST key of {"rule_trigger":2,"rule_pulse_s":20,...} and drops the rest silently —
+// measured on Z2M 2.12: eight keys in, one ZCL write out. One object per key removes the clash.
+const tzPumpConfig = [...new Set([...writableKeys, ...readableKeys, 'pump_mode'])].map((k) => {
+    const a = byProp[k];                 // undefined for pump_mode, which is both R and W
+    const c = {key: [k]};
+    if (!a || a.access === 'ALL' || a.access === 'SET') c.convertSet = convertSetOne;
+    if (!a || a.access === 'ALL' || a.access === 'STATE_GET') c.convertGet = convertGetOne;
+    return c;
+});
+
+// ---- rule_write: stage, validate and commit a whole rule in ONE action ----
+// Twenty separate /set messages are slow over Zigbee and leave the slot half-edited if one drops.
+// This key runs the whole cursor dance in a fixed order: select the slot, stage each field the
+// caller supplied, read the validator's verdict and REFUSE to commit a rule the device rejects,
+// then commit and re-read so HA shows what actually landed. Accepts an object (MQTT) or a JSON
+// string (the HA text field), with or without the `rule_` prefix on field names.
+const tzRuleWrite = {
+    key: ['rule_write'],
     convertSet: async (entity, key, value, meta) => {
-        const ep = meta.device.getEndpoint(PUMP_EP);
-        if (key === 'pump_mode') {
-            const v = PUMP_MODE_LOOKUP[value];
-            if (v === undefined) throw new Error(`pump_mode must be one of ${Object.keys(PUMP_MODE_LOOKUP)}`);
-            await ep.write(CLUSTER, {[PUMP_MODE_ID]: {value: v, type: T.U8}});
-            return {state: {pump_mode: value}};
+        let v = value;
+        if (typeof v === 'string') {
+            try { v = JSON.parse(v); } catch (err) { throw new Error(`rule_write: not valid JSON (${err.message})`); }
         }
-        const a = byProp[key];
-        if (!a || (a.access !== 'ALL' && a.access !== 'SET')) return; // read-only -> nothing to write
-        const num = Number(value);
-        await ep.write(CLUSTER, {[a.id]: {value: num, type: a.type}});
-        // ir_nec is a transient command; don't echo a stale value back to state
-        return a.prop === 'ir_nec' ? {state: {}} : {state: {[key]: num}};
-    },
-    convertGet: async (entity, key, meta) => {
-        const ep = meta.device.getEndpoint(PUMP_EP);
-        if (key === 'pump_mode') { await ep.read(CLUSTER, [PUMP_MODE_ID]); return; }
-        const a = byProp[key];
-        if (a && a.access !== 'SET') await ep.read(CLUSTER, [a.id]);
+        if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+            throw new Error('rule_write expects an object, e.g. {"index":0,"trigger":2,"every_min":180,"action":1,"pulse_s":20,"enabled":1}');
+        }
+        const idx = Number(v.index !== undefined ? v.index : v.rule_select);
+        if (!Number.isInteger(idx) || idx < 0 || idx > 7) throw new Error('rule_write: "index" must be 0..7');
+
+        const ep = epOf(meta);
+        await ep.write(CLUSTER, {[idOf('rule_select')]: {value: idx, type: T.U8}});
+
+        // Walk ATTRS (not the caller's key order) so the device always sees the same sequence.
+        const staged = {};
+        for (const a of ATTRS) {
+            if (!a.prop.startsWith('rule_') || a.access !== 'ALL' || a.prop === 'rule_select') continue;
+            const given = v[a.prop] !== undefined ? v[a.prop] : v[a.prop.slice(5)];
+            if (given === undefined) continue;
+            const num = Number(given);
+            if (!Number.isFinite(num)) throw new Error(`rule_write: ${a.prop} must be a number`);
+            await ep.write(CLUSTER, {[a.id]: {value: num, type: a.type}});
+            staged[a.prop] = num;
+        }
+
+        if (v.commit === false) {                       // stage only, for a dry run
+            await readChunked(ep, [idOf('rule_valid')]);
+            return {state: {...staged, rule_select: idx}};
+        }
+
+        // Ask the device what it thinks of the staged rule before making it live. If the read
+        // itself fails we still commit: the firmware validates again and rejects on its own.
+        let verdict;
+        try {
+            const r = await ep.read(CLUSTER, [idOf('rule_valid')]);
+            verdict = r && r[String(idOf('rule_valid'))];
+        } catch (err) { /* slow link -> let the firmware be the authority */ }
+        if (verdict) throw new Error(`rule_write: device rejected rule ${idx} (rule_valid=${verdict}); nothing was committed`);
+
+        await ep.write(CLUSTER, {[idOf('rule_commit')]: {value: 1, type: T.U8}});
+        await readChunked(ep, [...ruleFieldIds, idOf('program_serial')]);
+        return {state: {...staged, rule_select: idx}};
     },
 };
 
@@ -132,13 +263,19 @@ configExposes.push(
     e.enum('pump_mode', ea.ALL, Object.keys(PUMP_MODE_LOOKUP))
         .withDescription('Pump driver: relay (G2), transistor (G1), or both (default; moisture off)')
         .withCategory('config'),
+    e.text('rule_write', ea.SET)
+        .withDescription('Write a whole rule in one action, as JSON: ' +
+            '{"index":0,"trigger":2,"every_min":180,"action":1,"pulse_s":20,"moist_below":30,' +
+            '"cond_flags":33,"enabled":1}. Only the fields you list are changed; the device ' +
+            'validates before anything goes live. Add "commit":false to stage without saving.')
+        .withCategory('config'),
 );
 
 // ---- the plain-custom-cluster part as a self-contained modernExtend ----
 const plantPumpConfig = {
     isModernExtend: true,
     fromZigbee: [fzPumpConfig, fzPumpConfigStr],
-    toZigbee: [tzPumpConfig],
+    toZigbee: [...tzPumpConfig, tzRuleWrite],
     exposes: configExposes,
     configure: [
         async (device) => {
@@ -146,8 +283,13 @@ const plantPumpConfig = {
             // throw "has no input cluster". Tolerant: a slow link shouldn't fail the interview.
             try {
                 const ep = device.getEndpoint(PUMP_EP);
+                // Read in chunks of 8: one read of ~60 attribute ids would exceed a single
+                // APS payload (2 bytes per id in the request, up to 8 per attribute in the
+                // response), and the whole read would fail rather than truncate.
                 const ids = ATTRS.filter((a) => a.access !== 'SET').map((a) => a.id).concat([PUMP_MODE_ID]);
-                await ep.read(CLUSTER, ids);
+                for (let i = 0; i < ids.length; i += 8) {
+                    try { await ep.read(CLUSTER, ids.slice(i, i + 8)); } catch (e) { /* slow link */ }
+                }
             } catch (e) { /* best-effort; entities still work on demand */ }
         },
         // Report cadence. This device is a mains ROUTER (never sleeps), so a fast heartbeat is

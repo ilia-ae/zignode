@@ -5,12 +5,23 @@ Copyright (c) 2026 Ilia Arestov
 
 # Home Assistant integration — M5NanoH2 Plant Pump
 
-The ESP32-H2 firmware has **no real-time clock**. It can run *interval* auto-watering
-on its own (every N seconds, gated by soil moisture), but it cannot know that "now" is
-06:00. **Wall-clock, time-of-day scheduling is therefore delegated to Home Assistant**
-(see [`docs/DESIGN.md`](../DESIGN.md) §3). This folder ships an HA blueprint that adds
-that clock layer on top of the firmware.
+Two different ways to water, and you pick one:
 
+| | Where the decision is made | Ship this file | Use it when |
+|---|---|---|---|
+| **On-device program** (v1.1+) | The pump itself: 8 rules, 4 profiles, daily budgets, soak cycles. Waters correctly with HA switched off. | `plant_pump_program.yaml` (a **package**) | Default choice. HA only writes rules and feeds soil-moisture readings. |
+| **HA-driven schedule** (v1.0) | Home Assistant: a blueprint drives the pump switch directly. | `plant_pump_schedule.yaml` (a **blueprint**) | You want the schedule to live in HA, or you need wall-clock times and have not given the device a clock. |
+
+They can coexist: manual and HA commands always outrank the device's own automation, and the
+firmware's `max_runtime_s` / cooldown / daily-budget backstops apply to both.
+
+The device has **no real-time clock of its own**, so *time-of-day* rules need either the
+ZCL Time cluster from your coordinator or an HA-side schedule; interval, moisture and
+on-demand rules need no clock at all (see [`docs/DESIGN.md`](../DESIGN.md) §3).
+
+- `plant_pump_program.yaml` — package: write/delete rules, run a rule now, feed soil
+  moisture, set the global limits, and decode `engine_state` / `engine_veto` into readable
+  text. Copy to `config/packages/`, edit the two lines marked `EDIT ME`, reload YAML.
 - `plant_pump_schedule.yaml` — an automation blueprint (stock HA primitives only, MIT).
 
 The device reaches HA over **Zigbee2MQTT** (or ZHA) using the external converter in
