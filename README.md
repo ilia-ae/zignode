@@ -135,28 +135,40 @@ See **[docs/DESIGN.md](docs/DESIGN.md)** §1–2 for the full wiring and control
 m5nanoh2-plant-pump/
 ├── CMakeLists.txt              project cmake (project m5nanoh2_plant_pump)
 ├── partitions.csv             dual-OTA (ota_0/ota_1) + zb_storage/zb_fct + evtlog layout
-├── sdkconfig.defaults         target esp32h2, Zigbee ZCZR defaults
+├── sdkconfig.defaults         Zigbee ZCZR defaults, 4 MB flash, OTA rollback ON
 ├── main/
-│   ├── app_main.c             boot-safe init order, wire callbacks, start subsystems
-│   ├── board_pins.h           NanoH2 GPIO/ADC map (this board only)
-│   ├── app_config.h           compile-time first-boot defaults
-│   ├── pump_control.[ch]      pump_set() choke-point: mode, max-runtime, min-off, dry-run
-│   ├── moisture.[ch]          ADC oneshot on the free Grove pin, calibration, %
-│   ├── scheduler.[ch]         interval auto-water gated by moisture + pump safety
-│   ├── status_led.[ch]        WS2812 state colors + blue-LED activity blink
-│   ├── button.[ch]            GPIO9: toggle / auto-water / factory-reset
-│   ├── nvs_store.[ch]         persist pump_settings_t; factory reset
-│   ├── event_log.[ch]        wear-safe persistent event ring (evtlog partition); boot serial dump + Zigbee readout
-│   ├── zigbee_device.[ch]     stack init, EP10–13, action handler, reporting, OTA
-│   ├── idf_component.yml       pinned managed components (esp-zigbee-lib 1.6.x, led_strip)
-│   └── Kconfig.projbuild
+│   └── app_main.c             six lines: plant_pump_run(&cfg) — all logic is in the component
+├── components/plant_pump/     THE reusable component (esp32h2 + esp32c6)
+│   ├── include/plant_pump.h   the entire public API surface
+│   ├── Kconfig                CONFIG_PLANT_PUMP_* feature gates, target-aware defaults
+│   ├── idf_component.yml      registry metadata + pinned deps (esp-zigbee-lib, led_strip)
+│   ├── examples/              minimal app that consumes the component
+│   └── src/
+│       ├── plant_pump.c       boot-safe init order, wires the modules together
+│       ├── board.c            per-board early init (C6: RF switch + antenna — load-bearing)
+│       ├── pump_control.c     THE choke-point: mode, max-runtime, min-off, dry-run, OTA lock
+│       ├── watering_program.c rules/profiles/limits model, versioned CRC'd NVS blob
+│       ├── watering_engine.c  evaluates the program and drives the pump — fail-CLOSED
+│       ├── moisture.c         ADC oneshot on the free Grove pin, calibration, %
+│       ├── status_led.c       WS2812 (H2) or single active-low LED (C6)
+│       ├── button.c           short=toggle pump · double=automation · long=factory reset
+│       ├── nvs_store.c        persist pump_settings_t; factory reset
+│       ├── event_log.c        wear-safe persistent event ring (evtlog partition)
+│       ├── zigbee_device.c    endpoints, 0xFC00 (incl. rule editor), reporting, OTA client
+│       ├── ota_guard.c        health gate: confirms a new image, or lets it roll back
+│       ├── ir_blaster.c       NEC transmit over RMT (H2 only)
+│       └── private_include/   everything that is not the public API
+├── tools/make_ota.py          wraps a build into a ZCL OTA image for a LOCAL index
 └── docs/
     ├── DESIGN.md              single source of truth (hardware + firmware contract)
+    ├── ZIGBEE.md              endpoints, clusters, every 0xFC00 attribute
+    ├── OTA.md                 private updates: rollback, health gate, pump interlock
+    ├── BUILD.md               build / flash
+    ├── WIRING.md              pump wiring, sensor, external passives
+    ├── TROUBLESHOOTING.md     what actually blocked the join (ECO5 + IDF < 5.4.1)
     ├── REUSE.md               reuse map: what we copy vs. clean-room reimplement
-    ├── BUILD.md               build / flash / OTA
-    ├── ZIGBEE.md              endpoints, clusters, pairing
-    ├── zigbee2mqtt/           Z2M external converter
-    └── home-assistant/        entity map + auto-water blueprint
+    ├── zigbee2mqtt/           Z2M external converter + OTA index template
+    └── home-assistant/        on-device program package + HA-driven blueprint
 ```
 
 ## Reuse & licensing

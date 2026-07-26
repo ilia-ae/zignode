@@ -10,7 +10,7 @@ boot-safe. The firmware assumes these passives are present — they are not
 optional decoration, they are the primary OFF guarantee during the window before
 firmware runs.
 
-Board facts used below come straight from `main/board_pins.h`:
+Board facts used below come straight from `components/plant_pump/src/private_include/board_pins.h`:
 
 | Silkscreen | GPIO | ADC | Firmware role |
 |-----------|------|-----|---------------|
@@ -238,7 +238,7 @@ both sets on hand.
 
 ### Cross-references
 - Pin map & control invariants: [`DESIGN.md`](DESIGN.md) §1-2
-- Firmware constants: `main/board_pins.h` (`PUMP_RELAY_PIN`, `PUMP_TRANSISTOR_PIN`,
+- Firmware constants: `components/plant_pump/src/private_include/board_pins.h` (`PUMP_RELAY_PIN`, `PUMP_TRANSISTOR_PIN`,
   `*_OFF_LEVEL`, `MOISTURE_ADC_CH_*`)
 - Control/safety rationale (source): research notes, "Water Pump Controller on
   ESP32-H2 — Control, Safety & Local UI Design"

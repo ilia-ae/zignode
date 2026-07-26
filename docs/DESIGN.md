@@ -87,7 +87,7 @@ One `esp_zb_ep_list_t`, three endpoints, one `esp_zb_device_register()`.
 | EP | Name | HA device id | Clusters (server unless noted) | Meaning |
 |----|------|--------------|--------------------------------|---------|
 | **10** | Pump | On/Off Output (0x0009) | Basic, Identify, On/Off, **0xFC00 config (plain custom)**, OTA Upgrade (client) | Main pump on/off. `onTime` supports timed-on. |
-| **11** | Auto-water | On/Off Output | Basic-min, On/Off | ON = enable moisture/interval auto-watering. |
+| **11** | Auto-water | On/Off Output | Basic-min, On/Off | Master switch for the device's own watering program. **OFF by default** — with it off no rule can ever start the pump. |
 | **13** | Soil | (sensor) | Basic-min, Relative Humidity Measurement (0x0405) | Soil moisture 0–100 % (reported as humidity %). |
 
 > **Pump mode is no longer an endpoint.** The former EP12 (Mode on/off) is removed;
@@ -104,10 +104,10 @@ Attributes on EP10 (all read/write unless noted). A Zigbee2MQTT external convert
 |------|------|---------|
 | 0x0000 | u16 | `max_runtime_s` (clamped ≤ 3600) |
 | 0x0001 | u16 | `min_off_time_s` |
-| 0x0002 | u8  | `dry_threshold_pct` (start auto below) |
-| 0x0003 | u8  | `wet_threshold_pct` (stop auto above) |
-| 0x0004 | u32 | `auto_interval_s` |
-| 0x0005 | u16 | `auto_duration_s` |
+| 0x0002 | u8  | `dry_threshold_pct` — *legacy, storage only since v1.1* (see below) |
+| 0x0003 | u8  | `wet_threshold_pct` — *legacy, storage only* |
+| 0x0004 | u32 | `auto_interval_s` — *legacy, storage only* |
+| 0x0005 | u16 | `auto_duration_s` — *legacy, storage only* |
 | 0x0006 | u16 | `moist_raw_air` (dry calibration) |
 | 0x0007 | u16 | `moist_raw_water` (wet calibration) |
 | 0x0008 | u8  | **read-only** status flags bitmask (see `pump_control.h`) |
@@ -118,8 +118,15 @@ Attributes on EP10 (all read/write unless noted). A Zigbee2MQTT external convert
 | 0x000D | u32 | **read-only** `evtlog_entry` — packed selected event = `(type << 24) \| (boot << 16) \| arg`. |
 | 0x000E | u32 | **read-only** `evtlog_time` — `uptime_s` of the selected event. |
 
+Since v1.1 the same cluster also carries the **watering engine** (moisture ingest and
+diagnostics, `0x0010`–`0x0017`), the **program's global limits** (`0x0020`–`0x0027`) and a
+**staged rule editor** (`0x0030`–`0x0042`). Those 39 attributes are documented once, in
+[`ZIGBEE.md`](ZIGBEE.md), rather than duplicated here. The legacy `0x0002`–`0x0005` tuning
+attributes are kept so an older Home Assistant setup does not break, but the engine reads its
+schedule from the rule table — writing them changes nothing that waters.
+
 On/Off writes (EP10/11) land in the single `esp_zb_core_action_handler`,
-dispatched by `message->info.dst_endpoint`. EP10→`pump_set`, EP11→`scheduler_set_enabled`.
+dispatched by `message->info.dst_endpoint`. EP10→`pp_pump_set`, EP11→`pp_we_set_enabled`.
 Custom-cluster writes update settings + persist to NVS — except `pump_mode` (0x0009),
 which calls `pump_set_mode`, and `ir_nec` (0x000A), which triggers a one-shot NEC
 transmit on the GPIO3 IR LED (command-style, not persisted).
@@ -155,21 +162,27 @@ the firmware loads that record and refreshes `0x000B evtlog_count`,
 **Partitions** (`partitions.csv`): `nvs`, `otadata`, `phy_init`, `ota_0`, `ota_1`,
 `zb_storage`, `zb_fct`, and the dedicated **`evtlog`** (data/nvs, 32 KB) for this log.
 
-## 4. Modules (files under `main/`)
+## 4. Modules (files under `components/plant_pump/src/`)
+
+Everything below is component-private; `include/plant_pump.h` is the whole public API and
+`main/app_main.c` is six lines. Headers live in `src/private_include/`.
 
 | File | Responsibility |
 |------|----------------|
-| `app_main.c` | Boot-safe init order, wire callbacks, start subsystems. |
-| `board_pins.h` | GPIO map (this board only). |
-| `app_config.h` | Compile-time defaults. |
-| `pump_control.[ch]` | `pump_set`, mode, mutual-exclusion, max-runtime, min-off, dry-run, flags. |
-| `moisture.[ch]` | ADC oneshot on the free Grove pin, calibration, %; hysteresis handled by scheduler. |
-| `scheduler.[ch]` | Interval auto-watering gated by moisture + all pump safety. |
-| `status_led.[ch]` | WS2812 (power-enable GPIO10 + data GPIO11) state colors; blue LED activity. |
-| `button.[ch]` | GPIO9: short=toggle pump on/off (persistent), double=toggle auto-water, long(>3s)=factory reset. |
-| `nvs_store.[ch]` | Persist `pump_settings_t`. |
-| `event_log.[ch]` | Bounded wear-safe persistent event ring in the dedicated `evtlog` NVS partition; serial dump at boot + Zigbee cursor readout (0xFC00 attrs 0x000B–0x000E). |
-| `zigbee_device.[ch]` | Stack init, endpoints/clusters, action handler, reporting, OTA client. |
+| `plant_pump.c` | Boot-safe init order (pump parked **before** NVS and radio), wires the callbacks, starts subsystems. Was `app_main`. |
+| `board.c` / `board_pins.h` | Per-board GPIO/ADC map and early init. On the C6 it drives the RF switch and antenna select — without it 802.15.4 is ~30 dB down. |
+| `app_config.h` | Compile-time first-boot defaults. |
+| `pump_control.c` | `pp_pump_set`, mode, mutual exclusion, max-runtime watchdog, min-off cooldown, dry-run gate, the OTA maintenance lock, status flags. **Every** start goes through here. |
+| `moisture.c` | ADC oneshot on whichever Grove pin the active mode does not drive; calibration, %. |
+| `watering_program.c` | The rule model: 8 rules × 4 profiles + global limits, validated, CRC'd, versioned NVS blob with a debounced flush. Seeds rule 0 from legacy settings on upgrade — **disabled**. |
+| `watering_engine.c` | Evaluates the program on a 5 s tick and drives the pump. Fails **closed** on stale moisture, never stops a run it does not own, persists the daily budget so a reboot cannot refill it. Replaced the old interval scheduler. |
+| `status_led.c` | WS2812 state colours (H2) or a single active-low user LED (C6). |
+| `button.c` | Short = toggle pump (persistent), double = toggle automation, long (>3 s) = factory reset. |
+| `nvs_store.c` | Persist `pump_settings_t`; factory reset. |
+| `event_log.c` | Bounded wear-safe persistent event ring in the dedicated `evtlog` partition; serial dump at boot + Zigbee cursor readout (0xFC00 attrs 0x000B–0x000E). |
+| `zigbee_device.c` | Stack init, endpoints/clusters, the 0xFC00 surface including the staged rule editor, reporting, OTA client + pump interlock. |
+| `ota_guard.c` | Decides whether a freshly installed image keeps running: confirms only once the pump is parked and Zigbee has joined, with a fallback for an offline coordinator. |
+| `ir_blaster.c` | NEC transmit over RMT (H2 only; on the C6 that GPIO is the RF switch). |
 
 ## 5. LED states (WS2812, single pixel)
 

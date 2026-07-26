@@ -129,6 +129,51 @@ end of init proves almost nothing, since a broken image gets there too. It polls
 Either outcome lands in the event log (`OTA` / `PP_OTA_EVT_CONFIRMED` or
 `…_UNCONFIRMED`), so you can tell afterwards *why* an image was kept.
 
+### Testing the gate without sitting through a transfer
+
+A real Zigbee download of this firmware measured **16–100 B/s** (see §5), i.e. hours. That is
+far too slow to iterate on the thing that actually protects you. `tools/stage_pending_verify.py`
+puts the flash into exactly the state a finished OTA leaves behind — image in the other slot,
+otadata pointing at it with `ota_state = NEW` — in about ten seconds. Nothing under test is
+skipped: the bootloader's `NEW → PENDING_VERIFY` promotion, the gate and the rollback all run
+unchanged; only the byte transport differs.
+
+```bash
+tools/stage_pending_verify.py --port /dev/cu.usbmodem101 --build-dir build_next --slot 1
+# then reset once and watch the serial log
+```
+
+Two things it has to get right, both learned the hard way:
+
+- `otatool.py switch_ota_partition` is **not** enough: it rewrites `ota_seq` and its CRC and
+  leaves `ota_state` untouched, so the slot boots as `UNDEFINED`, rollback is never armed and
+  the test passes while proving nothing.
+- every `esptool write_flash` hard-resets the chip when it finishes, and that reset **consumes
+  the one PENDING_VERIFY boot you meant to watch** — the device boots the staged image before
+  a monitor can attach, and the next reset then rolls it back. The tool writes with
+  `--after no_reset` so the caller owns the single meaningful boot.
+
+Both paths verified on hardware (XIAO ESP32-C6):
+
+```
+# confirm path
+I (176) boot: Loaded app from partition at offset 0x1a0000
+W (313) ota_guard: running ota_1 in PENDING_VERIFY — the gate decides whether it stays
+I (319) zb: rejoined existing network (PAN 0x1a62)
+I (5313..55313) ota_guard: pending verify: Ns up, joined=1
+W (60335) ota_guard: image confirmed (healthy and joined) — rollback cancelled
+-> otadata: seq=2  state=VALID  -> boots ota_1
+
+# rollback path: reset before the gate confirms
+I (30) boot: No factory image, trying OTA 0
+I (156) boot: Loaded app from partition at offset 0x20000
+-> otadata: seq=2  state=ABORTED   (written by the bootloader, not by us)
+```
+
+The rollback log line reads oddly — "No factory image, trying OTA 0" is the *invalid otadata*
+branch — because the bootloader first marks the unconfirmed entry `ABORTED`, which leaves no
+valid entry at all, and then falls back to slot 0. That is the mechanism working, not a fault.
+
 ### The pump interlock
 
 The update lands via a reboot, and a reset leaves the relay's **active-LOW** control line
