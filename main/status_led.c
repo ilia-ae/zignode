@@ -1,19 +1,15 @@
 /*
- * status_led.c — WS2812 status pixel + blue activity LED.
+ * status_led.c — board status indicator, two backends selected by board_pins.h:
  *
- * Two indicators, two very different jobs:
- *   - the single WS2812 (data GPIO11) renders the firmware's high-level state as a
- *     colour/animation (DESIGN §5). A FreeRTOS task owns the pixel; status_led_set()
- *     merely latches the state it should be showing.
- *   - the on-board blue LED (GPIO4, active-HIGH) is a plain activity blip flashed on
- *     each received Zigbee command — driven directly, no animation needed.
+ *   - M5NanoH2 (BOARD_HAS_WS2812): a single WS2812 pixel (data GPIO11, powered via
+ *     GPIO10) renders the firmware state as a colour/animation, plus an on-board blue
+ *     activity LED (GPIO4) blipped on each Zigbee command. Managed `led_strip` (RMT).
+ *   - XIAO ESP32-C6 (BOARD_STATUS_LED_SIMPLE): one monochrome user LED (GPIO15,
+ *     active-low). No colour, so each state maps to a distinct blink pattern; there is
+ *     no separate activity LED, so the blue-flash calls are no-ops.
  *
- * M5Stack fact (load-bearing): the WS2812 is fed through a load switch enabled by
- * GPIO10. It MUST be driven HIGH to power the pixel *before* the RMT device talks to
- * it on GPIO11, otherwise the first refresh goes into an unpowered LED. See DESIGN §1.
- *
- * Uses the managed `espressif/led_strip` component (RMT backend), pulled via
- * idf_component.yml. Clean-room LED state machine (candle-dribbler is ref-only, GPL).
+ * A FreeRTOS task owns the LED; status_led_set() just latches the state to show. A
+ * single aligned enum store/load is atomic on these RISC-V cores -> plain volatile latch.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Ilia Arestov
@@ -21,15 +17,102 @@
 #include "status_led.h"
 #include "board_pins.h"
 
-#include "led_strip.h"
-
 #include "driver/gpio.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 static const char *TAG = "led";
+
+static volatile led_state_t s_state = LED_STATE_BOOT;
+
+void status_led_set(led_state_t s)
+{
+    s_state = s;   /* atomic latch; the animation task picks it up next tick */
+}
+
+#if defined(BOARD_STATUS_LED_SIMPLE)
+/* ===================== single monochrome GPIO LED (XIAO C6) ===================== */
+
+#ifndef STATUS_LED_ACTIVE_LOW
+#define STATUS_LED_ACTIVE_LOW 0
+#endif
+#define LED_ON_LEVEL   (STATUS_LED_ACTIVE_LOW ? 0 : 1)
+#define LED_OFF_LEVEL  (STATUS_LED_ACTIVE_LOW ? 1 : 0)
+
+/* Per-state blink pattern (on_ms, off_ms). off_ms==0 => solid ON; on_ms==0 => solid OFF. */
+static void pattern_for(led_state_t st, uint32_t *on_ms, uint32_t *off_ms)
+{
+    switch (st) {
+    case LED_STATE_BOOT:        *on_ms = 150; *off_ms = 150;  break;  /* fast blink        */
+    case LED_STATE_JOINING:     *on_ms = 200; *off_ms = 200;  break;  /* ~2.5 Hz           */
+    case LED_STATE_JOINED_IDLE: *on_ms = 0;   *off_ms = 1;    break;  /* OFF (joined, idle)*/
+    case LED_STATE_PUMPING:     *on_ms = 1;   *off_ms = 0;    break;  /* solid ON          */
+    case LED_STATE_AUTO_WAIT:   *on_ms = 60;  *off_ms = 2440; break;  /* brief blip / 2.5s */
+    case LED_STATE_DRYRUN:      *on_ms = 100; *off_ms = 400;  break;  /* slow blink        */
+    case LED_STATE_ERROR:       *on_ms = 90;  *off_ms = 90;   break;  /* fast blink        */
+    case LED_STATE_IDENTIFY:    *on_ms = 60;  *off_ms = 60;   break;  /* very fast         */
+    case LED_STATE_CONFIG:      *on_ms = 150; *off_ms = 150;  break;  /* rapid blink       */
+    default:                    *on_ms = 0;   *off_ms = 1;    break;  /* OFF               */
+    }
+}
+
+static void anim_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        led_state_t st = s_state;
+        uint32_t on_ms, off_ms;
+        pattern_for(st, &on_ms, &off_ms);
+        if (off_ms == 0) {                              /* solid ON  */
+            gpio_set_level(PIN_STATUS_LED, LED_ON_LEVEL);
+            vTaskDelay(pdMS_TO_TICKS(60));
+        } else if (on_ms == 0) {                        /* solid OFF */
+            gpio_set_level(PIN_STATUS_LED, LED_OFF_LEVEL);
+            vTaskDelay(pdMS_TO_TICKS(60));
+        } else {                                        /* blink (re-check state each phase) */
+            gpio_set_level(PIN_STATUS_LED, LED_ON_LEVEL);
+            vTaskDelay(pdMS_TO_TICKS(on_ms));
+            if (s_state != st) continue;
+            gpio_set_level(PIN_STATUS_LED, LED_OFF_LEVEL);
+            vTaskDelay(pdMS_TO_TICKS(off_ms));
+        }
+    }
+}
+
+esp_err_t status_led_init(void)
+{
+    static bool s_inited;
+    if (s_inited) return ESP_OK;   /* idempotent */
+
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << PIN_STATUS_LED,
+        .mode         = GPIO_MODE_OUTPUT,
+        .pull_up_en   = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type    = GPIO_INTR_DISABLE,
+    };
+    esp_err_t err = gpio_config(&io);
+    if (err != ESP_OK) return err;
+    gpio_set_level(PIN_STATUS_LED, LED_OFF_LEVEL);
+
+    if (xTaskCreate(anim_task, "led_anim", 2048, NULL, tskIDLE_PRIORITY + 2, NULL) != pdPASS)
+        return ESP_ERR_NO_MEM;
+
+    s_inited = true;
+    ESP_LOGI(TAG, "init: status LED on GPIO%d (active-%s)",
+             PIN_STATUS_LED, STATUS_LED_ACTIVE_LOW ? "low" : "high");
+    return ESP_OK;
+}
+
+/* No separate activity LED on this board. */
+void status_led_blue(bool on)    { (void)on; }
+void status_led_blue_flash(void) { }
+
+#else /* ===================== WS2812 pixel + blue LED (M5NanoH2) ===================== */
+
+#include "led_strip.h"
+#include "esp_timer.h"
 
 /* WS2812 timing: 10 MHz RMT resolution is the community-standard tick for the
  * ~0.3/0.9 µs bit periods. A single pixel needs no DMA. */
@@ -39,10 +122,6 @@ static const char *TAG = "led";
 
 static led_strip_handle_t s_strip;
 static esp_timer_handle_t s_blue_off_timer;   /* one-shot: ends a flash                      */
-
-/* The state the animation task should render. A single aligned enum store/load is
- * atomic on this RISC-V core, so a plain volatile is a sufficient (lock-free) latch. */
-static volatile led_state_t s_state = LED_STATE_BOOT;
 
 /* Steady base level the blue LED returns to after a flash (set by status_led_blue). */
 static volatile bool s_blue_hold = false;
@@ -197,11 +276,6 @@ esp_err_t status_led_init(void)
     return ESP_OK;
 }
 
-void status_led_set(led_state_t s)
-{
-    s_state = s;   /* atomic latch; the animation task picks it up next tick */
-}
-
 void status_led_blue(bool on)
 {
     s_blue_hold = on;
@@ -217,3 +291,5 @@ void status_led_blue_flash(void)
     esp_timer_stop(s_blue_off_timer);
     esp_timer_start_once(s_blue_off_timer, (uint64_t)BLUE_FLASH_MS * 1000ULL);
 }
+
+#endif /* BOARD_STATUS_LED_SIMPLE */

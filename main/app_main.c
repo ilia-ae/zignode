@@ -14,6 +14,7 @@
 
 #include "app_config.h"
 #include "board_pins.h"
+#include "board.h"
 #include "pump_control.h"
 #include "moisture.h"
 #include "scheduler.h"
@@ -66,6 +67,10 @@ void app_main(void)
 {
     /* 1. SAFETY FIRST — park both actuators OFF before anything else. */
     ESP_ERROR_CHECK(pump_control_init());
+
+    /* 1b. Board bring-up: on the XIAO C6 this powers the RF switch + selects the
+     *     antenna (mandatory before the radio); no-op on the M5NanoH2. */
+    TRY(board_early_init(), "board");
 
     /* 2. Persistent settings. */
     nvs_store_init();

@@ -1,7 +1,10 @@
 # ---- Target ----
-CONFIG_IDF_TARGET="esp32h2"
+# Choose the board/target with `idf.py set-target esp32h2` (M5NanoH2) or
+# `idf.py set-target esp32c6` (Seeed XIAO C6); the per-target sdkconfig.defaults.<target>
+# then applies the board-specific overrides. Do NOT hardcode CONFIG_IDF_TARGET here.
 
-# ---- Flash size: 4 MB (H2 defaults to 2 MB, which the dual-OTA table overflows) ----
+# ---- Flash size: 4 MB (both M5NanoH2 and XIAO-C6 have 4 MB; the dual-OTA table
+#      overflows the chips' 2 MB default) ----
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
 

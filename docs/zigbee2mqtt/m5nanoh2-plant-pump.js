@@ -165,25 +165,41 @@ const plantPumpConfig = {
     ],
 };
 
-const definition = {
+// Both board variants speak the IDENTICAL Zigbee model — same endpoints (pump=10,
+// auto=11, soil=13) and the same 0xFC00 config cluster — so they share one extend list.
+// They differ only in the Basic modelId (0x0005), which lets Z2M tell them apart:
+//   - "M5NanoH2.PlantPump" -> M5Stack NanoH2  (ESP32-H2): WS2812 + IR + on-board moisture
+//   - "PlantPump.C6"       -> Seeed XIAO C6   (ESP32-C6): pump + button + 1 LED only.
+// On the C6 the IR-NEC and on-board soil-moisture entities exist but are inert (no IR LED,
+// no on-board ADC) — moisture there comes from separate Zigbee sensors.
+const commonExtend = [
+    // endpoint map: friendly name -> physical EP number
+    m.deviceEndpoints({endpoints: {pump: 10, auto: 11, soil: 13}}),
+    // two On/Off Output endpoints -> state_pump / state_auto (standard cluster)
+    m.onOff({endpointNames: ['pump', 'auto'], powerOnBehavior: false, configureReporting: true}),
+    // soil moisture on EP13, reported as Relative Humidity % (standard cluster)
+    m.humidity({endpointNames: ['soil']}),
+    m.identify(),
+    // custom 0xFC00 config cluster (numeric-id matching — see note at top)
+    plantPumpConfig,
+];
+
+const definitionH2 = {
     zigbeeModel: ['M5NanoH2.PlantPump'], // Basic attr 0x0005 (model id) — see zigbee_device.c
     model: 'M5NanoH2-PlantPump',
     vendor: 'ilia-ae',                   // Basic attr 0x0004 (manufacturer name)
     description: 'ESP32-H2 Zigbee plant pump (pump / auto-water + soil moisture, IR NEC)',
-
-    extend: [
-        // endpoint map: friendly name -> physical EP number
-        m.deviceEndpoints({endpoints: {pump: 10, auto: 11, soil: 13}}),
-        // two On/Off Output endpoints -> state_pump / state_auto (standard cluster)
-        m.onOff({endpointNames: ['pump', 'auto'], powerOnBehavior: false, configureReporting: true}),
-        // soil moisture on EP13, reported as Relative Humidity % (standard cluster)
-        m.humidity({endpointNames: ['soil']}),
-        m.identify(),
-        // custom 0xFC00 config cluster (numeric-id matching — see note at top)
-        plantPumpConfig,
-    ],
-
+    extend: commonExtend,
     meta: {multiEndpoint: true}, // pump/auto share genOnOff on different EPs
 };
 
-module.exports = definition;
+const definitionC6 = {
+    zigbeeModel: ['PlantPump.C6'],
+    model: 'PlantPump-C6',
+    vendor: 'ilia-ae',
+    description: 'Seeed XIAO ESP32-C6 Zigbee plant pump (pump / auto-water; soil moisture via separate Zigbee sensors)',
+    extend: commonExtend,
+    meta: {multiEndpoint: true},
+};
+
+module.exports = [definitionH2, definitionC6];

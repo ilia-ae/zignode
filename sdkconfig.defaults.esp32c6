@@ -1,0 +1,12 @@
+# ---- Seeed Studio XIAO ESP32-C6 board overrides ----
+# Applied on top of sdkconfig.defaults when the target is esp32c6.
+# Scope for this board: pump (D9/D10) + BOOT button + single on-board LED.
+# No on-board WS2812, no IR LED, no on-board moisture ADC.
+
+# IR needs the on-board IR LED (GPIO3 on the H2) — the XIAO has no IR LED, and its
+# GPIO3 is the RF-switch power line (must stay LOW), so IR is disabled here.
+# CONFIG_PUMP_ENABLE_IR is not set
+
+# No moisture sensor wired on this board (the pump uses both Grove-equivalent pads,
+# and D9/D10 aren't ADC-capable). Soil moisture comes from separate Zigbee sensors.
+# CONFIG_PUMP_ENABLE_MOISTURE is not set

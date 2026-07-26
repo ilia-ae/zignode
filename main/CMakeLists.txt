@@ -2,6 +2,7 @@
 idf_component_register(
     SRCS
         "app_main.c"
+        "board.c"
         "pump_control.c"
         "moisture.c"
         "scheduler.c"
