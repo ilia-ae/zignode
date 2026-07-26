@@ -29,6 +29,7 @@
 #include "ir_blaster.h"
 #include "event_log.h"
 #include "pp_notify.h"
+#include "watering_program.h"
 
 /* Log tag kept as "app" so boot logs stay byte-identical through the extraction; it is
  * renamed to "plant_pump" in the dedicated rename step. */
@@ -126,6 +127,11 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
                  pp_g_settings.mode == PUMP_MODE_TRANSISTOR ? "transistor" : "both",
              (unsigned)pp_g_settings.max_runtime_s, pp_g_settings.auto_enabled,
              pp_g_settings.moisture_enabled);
+
+    /* 2a. Watering program (the rule engine's data model). On first boot after the
+     *     upgrade this migrates the legacy interval settings into rule 0 and leaves it
+     *     DISABLED — a fresh or migrated device waters nothing until programmed. */
+    TRY(pp_wp_init(&pp_g_settings), "watering_program");
 
     /* 2b. Persistent event log — records this boot + reset cause and dumps the stored
      *     history to the console (readable over Zigbee via cluster 0xFC00 attrs 0x000B..). */

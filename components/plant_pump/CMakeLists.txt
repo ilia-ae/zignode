@@ -18,6 +18,7 @@
 idf_component_register(
     SRCS
         "src/plant_pump.c"
+        "src/watering_program.c"
         "src/board.c"
         "src/pump_control.c"
         "src/moisture.c"
