@@ -380,5 +380,13 @@ void      pp_wifi_close(void) { }
 pp_wifi_state_t pp_wifi_state(void) { return PP_WIFI_DISABLED; }
 uint32_t        pp_wifi_ip4(void) { return 0; }
 uint16_t        pp_wifi_remaining_min(void) { return 0; }
+void pp_wifi_ping_stats(uint32_t *rtt_ms, uint32_t *sent, uint32_t *lost,
+                        char *target, size_t target_len)
+{
+    if (rtt_ms) *rtt_ms = 0;
+    if (sent)   *sent   = 0;
+    if (lost)   *lost   = 0;
+    if (target && target_len) target[0] = '\0';
+}
 
 #endif

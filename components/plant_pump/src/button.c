@@ -15,7 +15,7 @@
  * Copyright (c) 2026 Ilia Arestov
  */
 #include "button.h"
-#include "board_pins.h"
+#include "board.h"
 #include "app_config.h"
 #include "pump_control.h"
 #include "watering_engine.h"
@@ -50,7 +50,7 @@ static void IRAM_ATTR button_isr(void *arg)
 
 static inline bool is_pressed(void)
 {
-    return gpio_get_level(PIN_BUTTON) == BTN_PRESSED_LEVEL;
+    return gpio_get_level(pp_board()->button) == BTN_PRESSED_LEVEL;
 }
 
 /* Block for the next edge, up to timeout_ms. Returns true on an edge, false on timeout. */
@@ -159,7 +159,7 @@ esp_err_t pp_button_init(void)
     if (s_edge_q) return ESP_OK;   /* idempotent */
 
     gpio_config_t io = {
-        .pin_bit_mask = 1ULL << PIN_BUTTON,
+        .pin_bit_mask = 1ULL << pp_board()->button,
         .mode         = GPIO_MODE_INPUT,
         .pull_up_en   = GPIO_PULLUP_ENABLE,      /* internal pull-up in addition to the board's */
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -176,13 +176,13 @@ esp_err_t pp_button_init(void)
         ESP_LOGE(TAG, "gpio_install_isr_service failed: %s", esp_err_to_name(err));
         return err;
     }
-    ESP_ERROR_CHECK(gpio_isr_handler_add(PIN_BUTTON, button_isr, NULL));
+    ESP_ERROR_CHECK(gpio_isr_handler_add(pp_board()->button, button_isr, NULL));
 
     if (xTaskCreate(button_task, "button", 4096, NULL, 5, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 
     ESP_LOGI(TAG, "init: GPIO%d active-low (tap=pump toggle, double=auto, %ds hold=reset)",
-             PIN_BUTTON, BUTTON_LONGPRESS_MS / 1000);
+             pp_board()->button, BUTTON_LONGPRESS_MS / 1000);
     return ESP_OK;
 }

@@ -22,7 +22,7 @@
 
 #if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
 
-#include "board_pins.h"
+#include "board.h"
 #include "app_config.h"
 #include "pump_control.h"
 
@@ -51,15 +51,15 @@ static bool                      s_cali_ok;
 
 static adc_channel_t chan_for_mode(pump_mode_t m)
 {
-    return (m == PUMP_MODE_RELAY) ? MOISTURE_ADC_CH_G1 : MOISTURE_ADC_CH_G2;
+    return (m == PUMP_MODE_RELAY) ? pp_board()->adc_ch_transistor : pp_board()->adc_ch_relay;
 }
 static gpio_num_t moist_gpio_for_mode(pump_mode_t m)
 {
-    return (m == PUMP_MODE_RELAY) ? PIN_G1 : PIN_G2;
+    return (m == PUMP_MODE_RELAY) ? pp_board()->pump_transistor : pp_board()->pump_relay;
 }
 static gpio_num_t pump_gpio_for_mode(pump_mode_t m)
 {
-    return (m == PUMP_MODE_RELAY) ? PUMP_RELAY_PIN : PUMP_TRANSISTOR_PIN;
+    return (m == PUMP_MODE_RELAY) ? pp_board()->pump_relay : pp_board()->pump_transistor;
 }
 
 /* ---- optional curve-fit calibration (percent is raw-based; this is only for the mV log) ---- */
@@ -79,9 +79,9 @@ static void cali_create(adc_channel_t chan)
 {
 #if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
     adc_cali_curve_fitting_config_t cfg = {
-        .unit_id  = MOISTURE_ADC_UNIT,
+        .unit_id  = pp_board()->adc_unit,
         .chan     = chan,
-        .atten    = MOISTURE_ADC_ATTEN,
+        .atten    = pp_board()->adc_atten,
         .bitwidth = ADC_BITWIDTH_DEFAULT,
     };
     s_cali_ok = (adc_cali_create_scheme_curve_fitting(&cfg, &s_cali) == ESP_OK);
@@ -125,7 +125,7 @@ static void configure_channel_for_mode(pump_mode_t mode)
      * because pp_moisture_init() runs after pp_pump_control_init() and only ever claims the
      * pin the active mode does not drive. */
     adc_oneshot_chan_cfg_t cfg = {
-        .atten    = MOISTURE_ADC_ATTEN,
+        .atten    = pp_board()->adc_atten,
         .bitwidth = ADC_BITWIDTH_DEFAULT,
     };
     adc_channel_t chan = chan_for_mode(mode);
@@ -172,7 +172,7 @@ esp_err_t pp_moisture_init(void)
     }
 
     adc_oneshot_unit_init_cfg_t ucfg = {
-        .unit_id = MOISTURE_ADC_UNIT,              /* ADC_UNIT_1 only on ESP32-H2 */
+        .unit_id = pp_board()->adc_unit,              /* ADC_UNIT_1 only on ESP32-H2 */
     };
     esp_err_t err = adc_oneshot_new_unit(&ucfg, &s_adc);
     if (err != ESP_OK) {

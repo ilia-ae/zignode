@@ -15,7 +15,7 @@
  * Copyright (c) 2026 Ilia Arestov
  */
 #include "status_led.h"
-#include "board_pins.h"
+#include "board.h"
 #include "pp_internal.h"
 
 #include "driver/gpio.h"
@@ -35,11 +35,9 @@ void pp_status_led_set(led_state_t s)
 #if defined(BOARD_STATUS_LED_SIMPLE)
 /* ===================== single monochrome GPIO LED (XIAO C6) ===================== */
 
-#ifndef STATUS_LED_ACTIVE_LOW
-#define STATUS_LED_ACTIVE_LOW 0
-#endif
-#define LED_ON_LEVEL   (STATUS_LED_ACTIVE_LOW ? 0 : 1)
-#define LED_OFF_LEVEL  (STATUS_LED_ACTIVE_LOW ? 1 : 0)
+/* Polarity is a board fact, so it comes from the descriptor rather than a macro. */
+#define LED_ON_LEVEL   (pp_board()->led_active_low ? 0 : 1)
+#define LED_OFF_LEVEL  (pp_board()->led_active_low ? 1 : 0)
 
 /* Per-state blink pattern (on_ms, off_ms). off_ms==0 => solid ON; on_ms==0 => solid OFF. */
 static void pattern_for(led_state_t st, uint32_t *on_ms, uint32_t *off_ms)
@@ -66,16 +64,16 @@ static void anim_task(void *arg)
         uint32_t on_ms, off_ms;
         pattern_for(st, &on_ms, &off_ms);
         if (off_ms == 0) {                              /* solid ON  */
-            gpio_set_level(PIN_STATUS_LED, LED_ON_LEVEL);
+            gpio_set_level(pp_board()->led_gpio, LED_ON_LEVEL);
             vTaskDelay(pdMS_TO_TICKS(60));
         } else if (on_ms == 0) {                        /* solid OFF */
-            gpio_set_level(PIN_STATUS_LED, LED_OFF_LEVEL);
+            gpio_set_level(pp_board()->led_gpio, LED_OFF_LEVEL);
             vTaskDelay(pdMS_TO_TICKS(60));
         } else {                                        /* blink (re-check state each phase) */
-            gpio_set_level(PIN_STATUS_LED, LED_ON_LEVEL);
+            gpio_set_level(pp_board()->led_gpio, LED_ON_LEVEL);
             vTaskDelay(pdMS_TO_TICKS(on_ms));
             if (s_state != st) continue;
-            gpio_set_level(PIN_STATUS_LED, LED_OFF_LEVEL);
+            gpio_set_level(pp_board()->led_gpio, LED_OFF_LEVEL);
             vTaskDelay(pdMS_TO_TICKS(off_ms));
         }
     }
@@ -87,7 +85,7 @@ esp_err_t pp_status_led_init(void)
     if (s_inited) return ESP_OK;   /* idempotent */
 
     gpio_config_t io = {
-        .pin_bit_mask = 1ULL << PIN_STATUS_LED,
+        .pin_bit_mask = 1ULL << pp_board()->led_gpio,
         .mode         = GPIO_MODE_OUTPUT,
         .pull_up_en   = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -95,14 +93,14 @@ esp_err_t pp_status_led_init(void)
     };
     esp_err_t err = gpio_config(&io);
     if (err != ESP_OK) return err;
-    gpio_set_level(PIN_STATUS_LED, LED_OFF_LEVEL);
+    gpio_set_level(pp_board()->led_gpio, LED_OFF_LEVEL);
 
     if (xTaskCreate(anim_task, "led_anim", 2048, NULL, tskIDLE_PRIORITY + 2, NULL) != pdPASS)
         return ESP_ERR_NO_MEM;
 
     s_inited = true;
     ESP_LOGI(TAG, "init: status LED on GPIO%d (active-%s)",
-             PIN_STATUS_LED, STATUS_LED_ACTIVE_LOW ? "low" : "high");
+             pp_board()->led_gpio, pp_board()->led_active_low ? "low" : "high");
     return ESP_OK;
 }
 
@@ -213,7 +211,7 @@ static void anim_task(void *arg)
 static void blue_off_cb(void *arg)
 {
     (void)arg;
-    gpio_set_level(PIN_BLUE_LED, s_blue_hold ? 1 : 0);
+    gpio_set_level(pp_board()->led_secondary, s_blue_hold ? 1 : 0);
 }
 
 /* ---- public API ----------------------------------------------------------- */
@@ -225,7 +223,7 @@ esp_err_t pp_status_led_init(void)
     /* Blue LED (GPIO4) + WS2812 power-enable (GPIO10) as plain outputs. Power the
      * pixel BEFORE creating the RMT device so its first refresh actually lands. */
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << PIN_BLUE_LED) | (1ULL << PIN_RGB_POWER),
+        .pin_bit_mask = (1ULL << pp_board()->led_secondary) | (1ULL << pp_board()->led_power),
         .mode         = GPIO_MODE_OUTPUT,
         .pull_up_en   = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -234,13 +232,13 @@ esp_err_t pp_status_led_init(void)
     esp_err_t err = gpio_config(&io);
     if (err != ESP_OK) return err;
 
-    gpio_set_level(PIN_BLUE_LED, 0);      /* blue off  */
-    gpio_set_level(PIN_RGB_POWER, 1);     /* WS2812 rail ON */
+    gpio_set_level(pp_board()->led_secondary, 0);      /* blue off  */
+    gpio_set_level(pp_board()->led_power, 1);     /* WS2812 rail ON */
     vTaskDelay(pdMS_TO_TICKS(10));        /* let the load switch + LED supply settle */
 
     /* Create the RMT-backed strip on the data pin. Single WS2812, GRB. */
     led_strip_config_t strip_cfg = {
-        .strip_gpio_num        = PIN_RGB_DATA,
+        .strip_gpio_num        = pp_board()->led_gpio,
         .max_leds              = 1,
         .led_pixel_format      = LED_PIXEL_FORMAT_GRB,   /* led_strip 2.5.x API */
         .led_model             = LED_MODEL_WS2812,
@@ -273,14 +271,14 @@ esp_err_t pp_status_led_init(void)
     }
 
     ESP_LOGI(TAG, "init: WS2812 on GPIO%d (powered via GPIO%d), blue LED GPIO%d",
-             PIN_RGB_DATA, PIN_RGB_POWER, PIN_BLUE_LED);
+             pp_board()->led_gpio, pp_board()->led_power, pp_board()->led_secondary);
     return ESP_OK;
 }
 
 void pp_status_led_blue(bool on)
 {
     s_blue_hold = on;
-    gpio_set_level(PIN_BLUE_LED, on ? 1 : 0);
+    gpio_set_level(pp_board()->led_secondary, on ? 1 : 0);
 }
 
 void pp_status_led_blue_flash(void)
@@ -288,7 +286,7 @@ void pp_status_led_blue_flash(void)
     /* Non-blocking: drive HIGH now, re-arm the one-shot to restore the held level.
      * esp_timer_start_once fails if already armed, so stop first (coalesces rapid
      * flashes into one that ends BLUE_FLASH_MS after the last call). */
-    gpio_set_level(PIN_BLUE_LED, 1);
+    gpio_set_level(pp_board()->led_secondary, 1);
     esp_timer_stop(s_blue_off_timer);
     esp_timer_start_once(s_blue_off_timer, (uint64_t)BLUE_FLASH_MS * 1000ULL);
 }

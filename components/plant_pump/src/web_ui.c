@@ -9,7 +9,9 @@
 #include "pp_internal.h"
 #include "esp_log.h"
 
+#if CONFIG_PLANT_PUMP_ENABLE_WIFI
 static const char *TAG = "web";
+#endif
 
 #if CONFIG_PLANT_PUMP_ENABLE_WIFI
 
@@ -439,5 +441,7 @@ bool pp_web_running(void) { return s_httpd != NULL; }
 esp_err_t pp_web_start(void) { return ESP_ERR_NOT_SUPPORTED; }
 void      pp_web_stop(void) { }
 bool      pp_web_running(void) { return false; }
+bool      pp_web_autostart(void) { return false; }
+esp_err_t pp_web_set_autostart(bool on) { (void)on; return ESP_ERR_NOT_SUPPORTED; }
 
 #endif

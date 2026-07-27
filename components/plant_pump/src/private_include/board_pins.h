@@ -62,8 +62,4 @@
 #define PUMP_TRANSISTOR_PIN PIN_G1       /* active-HIGH: HIGH = pump ON, LOW = OFF (safe) */
 #define PUMP_RELAY_PIN      PIN_G2       /* active-LOW : LOW  = pump ON, HIGH = OFF (safe) */
 
-/* Safe/inactive output levels (park levels used at boot and for the idle mode's pin) */
-#define TRANSISTOR_OFF_LEVEL 0           /* FET gate LOW  -> pump off */
-#define TRANSISTOR_ON_LEVEL  1
-#define RELAY_OFF_LEVEL      1           /* relay IN HIGH -> de-energized -> pump off */
-#define RELAY_ON_LEVEL       0
+/* Actuator polarity now lives in board.h, next to the pin roles it describes. */

@@ -1,5 +1,5 @@
 /*
- * ir_blaster.c — NEC IR transmitter on the on-board IR LED (PIN_IR = GPIO3).
+ * ir_blaster.c — NEC IR transmitter on the on-board IR LED (pp_board()->ir = GPIO3).
  *
  * RMT TX channel @ 1 MHz resolution (1 tick = 1 us) with a 38 kHz / 33 %-duty
  * carrier applied on the "mark" level. A copy+bytes RMT encoder builds the NEC
@@ -20,7 +20,7 @@
 
 #if CONFIG_PLANT_PUMP_ENABLE_IR
 
-#include "board_pins.h"
+#include "board.h"
 
 #include "driver/rmt_tx.h"
 #include "driver/rmt_encoder.h"
@@ -235,7 +235,7 @@ esp_err_t pp_ir_blaster_init(void)
         .resolution_hz     = IR_RESOLUTION_HZ,
         .mem_block_symbols = IR_MEM_BLOCK_SYMS,
         .trans_queue_depth = IR_TX_QUEUE_DEPTH,
-        .gpio_num          = PIN_IR,
+        .gpio_num          = pp_board()->ir,
     };
     ESP_RETURN_ON_ERROR(rmt_new_tx_channel(&tx_cfg, &s_tx_channel), TAG, "rmt_new_tx_channel failed");
 
@@ -255,7 +255,7 @@ esp_err_t pp_ir_blaster_init(void)
     ESP_GOTO_ON_ERROR(rmt_enable(s_tx_channel), fail, TAG, "rmt_enable failed");
 
     ESP_LOGI(TAG, "IR NEC TX ready on GPIO%d (%d Hz carrier, %d Hz res)",
-             (int)PIN_IR, IR_CARRIER_HZ, IR_RESOLUTION_HZ);
+             (int)pp_board()->ir, IR_CARRIER_HZ, IR_RESOLUTION_HZ);
     return ESP_OK;
 
 fail:

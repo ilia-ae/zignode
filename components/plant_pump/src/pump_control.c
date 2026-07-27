@@ -13,7 +13,7 @@
  * Copyright (c) 2026 Ilia Arestov
  */
 #include "pump_control.h"
-#include "board_pins.h"
+#include "board.h"
 #include "app_config.h"
 #include "pp_internal.h"
 #include "nvs.h"
@@ -61,22 +61,23 @@ static uint16_t effective_cap_s(void)
  * the inactive mode's pin at its OFF level. This is the only place pins are driven. */
 static void drive_pins(bool on)
 {
+    const pp_board_t *b = pp_board();
     switch (s_mode) {
     case PUMP_MODE_RELAY:
-        gpio_set_level(PUMP_TRANSISTOR_PIN, TRANSISTOR_OFF_LEVEL);               /* park FET off    */
-        gpio_set_level(PUMP_RELAY_PIN, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);   /* active-low       */
+        gpio_set_level(b->pump_transistor, TRANSISTOR_OFF_LEVEL);               /* park FET off    */
+        gpio_set_level(b->pump_relay, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);   /* active-low       */
         break;
     case PUMP_MODE_TRANSISTOR:
-        gpio_set_level(PUMP_RELAY_PIN, RELAY_OFF_LEVEL);                          /* park relay off   */
-        gpio_set_level(PUMP_TRANSISTOR_PIN, on ? TRANSISTOR_ON_LEVEL : TRANSISTOR_OFF_LEVEL); /* active-high */
+        gpio_set_level(b->pump_relay, RELAY_OFF_LEVEL);                          /* park relay off   */
+        gpio_set_level(b->pump_transistor, on ? TRANSISTOR_ON_LEVEL : TRANSISTOR_OFF_LEVEL); /* active-high */
         break;
     case PUMP_MODE_BOTH:
     default:
         /* Universal: drive BOTH drivers together. Whichever one is physically wired to the
          * pump actuates it; the other simply has nothing connected. Both are still mutually
          * consistent (both ON or both OFF) — there is never a live/parked split here. */
-        gpio_set_level(PUMP_RELAY_PIN, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
-        gpio_set_level(PUMP_TRANSISTOR_PIN, on ? TRANSISTOR_ON_LEVEL : TRANSISTOR_OFF_LEVEL);
+        gpio_set_level(b->pump_relay, on ? RELAY_ON_LEVEL : RELAY_OFF_LEVEL);
+        gpio_set_level(b->pump_transistor, on ? TRANSISTOR_ON_LEVEL : TRANSISTOR_OFF_LEVEL);
         break;
     }
 }
@@ -196,6 +197,7 @@ static void maxrun_cb(void *arg)
 
 esp_err_t pp_pump_control_init(void)
 {
+    const pp_board_t *b = pp_board();
     {   /* lifetime counter survives reboots; absent on a fresh device */
         nvs_handle_t h;
         if (nvs_open("plantpump", NVS_READONLY, &h) == ESP_OK) {
@@ -209,11 +211,11 @@ esp_err_t pp_pump_control_init(void)
      * on G1 (docs/DESIGN.md §1) that hold the pump OFF during the pre-firmware Hi-Z
      * window. Here we set the output latch to OFF *before* enabling the drivers so
      * the pin never transiently drives the active level while coming up. */
-    gpio_set_level(PUMP_RELAY_PIN, RELAY_OFF_LEVEL);
-    gpio_set_level(PUMP_TRANSISTOR_PIN, TRANSISTOR_OFF_LEVEL);
+    gpio_set_level(b->pump_relay, RELAY_OFF_LEVEL);
+    gpio_set_level(b->pump_transistor, TRANSISTOR_OFF_LEVEL);
 
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << PUMP_RELAY_PIN) | (1ULL << PUMP_TRANSISTOR_PIN),
+        .pin_bit_mask = (1ULL << b->pump_relay) | (1ULL << b->pump_transistor),
         .mode         = GPIO_MODE_OUTPUT,
         .pull_up_en   = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -222,8 +224,8 @@ esp_err_t pp_pump_control_init(void)
     ESP_ERROR_CHECK(gpio_config(&io));
 
     /* re-assert OFF now that both pins are outputs */
-    gpio_set_level(PUMP_RELAY_PIN, RELAY_OFF_LEVEL);
-    gpio_set_level(PUMP_TRANSISTOR_PIN, TRANSISTOR_OFF_LEVEL);
+    gpio_set_level(b->pump_relay, RELAY_OFF_LEVEL);
+    gpio_set_level(b->pump_transistor, TRANSISTOR_OFF_LEVEL);
 
     s_lock = xSemaphoreCreateRecursiveMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
@@ -236,7 +238,7 @@ esp_err_t pp_pump_control_init(void)
     s_on = false;
     s_flags = 0;
     ESP_LOGI(TAG, "init: boot-safe OFF (relay=G%d active-low, transistor=G%d active-high)",
-             PUMP_RELAY_PIN, PUMP_TRANSISTOR_PIN);
+             b->pump_relay, b->pump_transistor);
     return ESP_OK;
 }
 
