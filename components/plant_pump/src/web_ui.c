@@ -126,6 +126,8 @@ static esp_err_t h_status(httpd_req_t *req)
     uint16_t pan = 0, shrt = 0xFFFF; uint8_t zch = 0; uint32_t poll_ms = 0;
     pp_zigbee_netinfo(&pan, &shrt, &zch, &poll_ms);
 
+    pp_zb_link_t zl; pp_zigbee_linkinfo(&zl);
+
     wifi_ap_record_t ap = {0};
     const bool assoc = (esp_wifi_sta_get_ap_info(&ap) == ESP_OK);
     const uint32_t ip = pp_wifi_ip4();
@@ -156,7 +158,7 @@ static esp_err_t h_status(httpd_req_t *req)
     uint32_t hp_total = 0, hp_free = 0, hp_min = 0, hp_big = 0;
     pp_health_heap(&hp_total, &hp_free, &hp_min, &hp_big);
 
-    char buf[2048];
+    char buf[2432];
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
         "\"moisture\":%d,\"moisture_age\":%u,\"moisture_src\":%d,"
@@ -169,6 +171,10 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"zb_joined\":%d,\"zb_role\":\"%s\",\"zb_pan\":%u,\"zb_short\":%u,"
         "\"zb_channel\":%u,\"zb_poll_ms\":%lu,\"zb_ota_mfr\":%u,\"zb_ota_type\":%u,"
         "\"zb_ota_ver\":%lu,"
+        "\"zb_parent_ok\":%d,\"zb_parent\":%u,\"zb_parent_lqi\":%u,\"zb_parent_rssi\":%d,"
+        "\"zb_rssi\":%d,\"zb_lqi\":%u,"
+        "\"zb_rtt\":%u,\"zb_rtt_min\":%u,\"zb_rtt_max\":%u,\"zb_rtt_avg\":%u,"
+        "\"zb_coord_replies\":%lu,\"zb_coord_age\":%lu,"
         "\"wifi_state\":%d,\"wifi_ssid\":\"%s\",\"wifi_rssi\":%d,\"wifi_channel\":%u,"
         "\"wifi_bssid\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"wifi_phy\":\"%s\","
         "\"ip\":\"%u.%u.%u.%u\",\"gw\":\"" IPSTR "\",\"mask\":\"" IPSTR "\","
@@ -199,6 +205,10 @@ static esp_err_t h_status(httpd_req_t *req)
         (unsigned)pan, (unsigned)shrt, (unsigned)zch, (unsigned long)poll_ms,
         (unsigned)PUMP_MANUF_CODE, (unsigned)CONFIG_PLANT_PUMP_OTA_IMAGE_TYPE,
         (unsigned long)CONFIG_PLANT_PUMP_OTA_FILE_VERSION,
+        zl.parent_found ? 1 : 0, (unsigned)zl.parent_short, (unsigned)zl.parent_lqi, (int)zl.parent_rssi,
+        (int)zl.recent_rssi, (unsigned)zl.recent_lqi,
+        (unsigned)zl.rtt_last_ms, (unsigned)zl.rtt_min_ms, (unsigned)zl.rtt_max_ms, (unsigned)zl.rtt_avg_ms,
+        (unsigned long)zl.coord_replies, (unsigned long)zl.coord_last_age_s,
         (int)pp_wifi_state(), assoc ? (const char *)ap.ssid : "", assoc ? ap.rssi : 0,
         assoc ? ap.primary : 0,
         ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5],

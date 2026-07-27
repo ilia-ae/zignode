@@ -15,6 +15,13 @@
 #     esp_zb_app_signal_handler as an *undefined* symbol (verified with nm), and we define it
 #     in the same translation unit as zigbee_device_start(), which the app calls — so the
 #     archive member is always pulled in. Keep those two together.
+# mDNS only exists on the Wi-Fi target; keep it out of the H2 requirement list entirely.
+if(IDF_TARGET STREQUAL "esp32c6")
+    set(PP_MDNS_REQ mdns)
+else()
+    set(PP_MDNS_REQ "")
+endif()
+
 idf_component_register(
     SRCS
         "src/plant_pump.c"
@@ -45,8 +52,14 @@ idf_component_register(
     # a `if(CONFIG_...)` here would silently evaluate false and drop the dependency. The Wi-Fi
     # source compiles to nothing on a build without CONFIG_PLANT_PUMP_ENABLE_WIFI (and the
     # option cannot even be selected on the H2, which has no SOC_WIFI_SUPPORTED).
+    # mdns is a MANAGED component (moved out of IDF core) and is Wi-Fi-only, so unlike the core
+    # deps above it is added per-target rather than unconditionally: IDF_TARGET *is* known during
+    # early expansion (only Kconfig values are not), so this keeps the H2 build from pulling it.
+    # The matching managed dependency in idf_component.yml is gated on the same target.
     PRIV_REQUIRES esp_timer nvs_flash app_update esp_adc esp_driver_rmt
                   esp_wifi esp_netif esp_event esp_coex esp_http_server mbedtls esp_driver_tsens
+                  ieee802154   # esp_ieee802154_get_recent_rssi()/_lqi() for the Zigbee link panel
+                  ${PP_MDNS_REQ}
 )
 
 # ---- The web page ships gzipped ----

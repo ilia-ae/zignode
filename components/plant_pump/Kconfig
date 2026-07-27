@@ -147,6 +147,16 @@ menu "Plant Pump"
         depends on PLANT_PUMP_ENABLE_WIFI
         default ""
 
+    config PLANT_PUMP_MDNS_HOST
+        string "mDNS hostname (advertises <name>.local)"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        default "plantpump"
+        help
+            The device advertises this name over mDNS (Bonjour/Zeroconf) plus an _http._tcp
+            service, so the panel is reachable at http://<name>.local/ no matter what IP DHCP
+            hands out — no more hunting for the address. With more than one board on the
+            network, give each a unique name.
+
     config PLANT_PUMP_PING_TARGET
         string "Host the device pings to check its own link (empty = the DHCP gateway)"
         depends on PLANT_PUMP_ENABLE_WIFI

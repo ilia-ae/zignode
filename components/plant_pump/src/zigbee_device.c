@@ -35,6 +35,9 @@
 
 #include "esp_zigbee_core.h"
 #include "esp_zigbee_secur.h"          /* esp_zb_secur_network_min_join_lqi_set() */
+#include "nwk/esp_zigbee_nwk.h"        /* esp_zb_nwk_get_next_neighbor() — parent link quality */
+#include "esp_ieee802154.h"            /* esp_ieee802154_get_recent_rssi()/_lqi() */
+#include "esp_timer.h"                 /* coordinator round-trip timing */
 #include "aps/esp_zigbee_aps.h"        /* esp_zb_aps_get_trust_center_address() */
 #include "zdo/esp_zigbee_zdo_command.h"/* esp_zb_zdo_device_bind_req() */
 #include "zdo/esp_zigbee_zdo_common.h"
@@ -173,6 +176,18 @@ static inline uint32_t poll_interval_ms(void)
 #endif
 
 static bool s_stack_started = false;
+
+/* Coordinator round-trip, measured on the periodic ZCL Time read. s_coord_req_us is when the
+ * outstanding read went out (0 = none pending); the reply timestamps it and marks that the
+ * coordinator just spoke to us. Occasional overlap (a reply landing after a newer request) only
+ * shortens a single sample and is harmless at the minute-scale poll. */
+static volatile int64_t  s_coord_req_us;
+static volatile int64_t  s_coord_resp_us;
+static volatile uint16_t s_coord_rtt_last;
+static volatile uint16_t s_coord_rtt_min = 0xFFFF;
+static volatile uint16_t s_coord_rtt_max;
+static volatile uint32_t s_coord_rtt_sum;
+static volatile uint32_t s_coord_replies;
 
 #if CONFIG_ZB_DEBUG_MODE
 /* Runtime ZBOSS trace router (only present in the debug stack lib). Level 4, subsystems
@@ -1006,6 +1021,22 @@ static esp_err_t on_read_attr_resp(const esp_zb_zcl_cmd_read_attr_resp_message_t
     if (!msg || msg->info.status != ESP_ZB_ZCL_STATUS_SUCCESS) return ESP_OK;
     if (msg->info.cluster != ESP_ZB_ZCL_CLUSTER_ID_TIME) return ESP_OK;
 
+    /* This is the coordinator answering our Time read: time the round-trip and note that the
+     * coordinator just talked to us — the device-side "Home Assistant still sees me" signal. */
+    int64_t nowu = esp_timer_get_time();
+    if (s_coord_req_us) {
+        int64_t d = (nowu - s_coord_req_us) / 1000;        /* ms */
+        if (d >= 0 && d <= 60000) {
+            s_coord_rtt_last = (uint16_t)d;
+            if (d < s_coord_rtt_min) s_coord_rtt_min = (uint16_t)d;
+            if (d > s_coord_rtt_max) s_coord_rtt_max = (uint16_t)d;
+            s_coord_rtt_sum += (uint32_t)d;
+            s_coord_replies++;
+        }
+        s_coord_req_us = 0;
+    }
+    s_coord_resp_us = nowu;
+
     for (const esp_zb_zcl_read_attr_resp_variable_t *v = msg->variables; v; v = v->next) {
         if (v->status != ESP_ZB_ZCL_STATUS_SUCCESS) continue;
         if (v->attribute.id != ESP_ZB_ZCL_ATTR_TIME_TIME_ID) continue;
@@ -1201,6 +1232,50 @@ void pp_zigbee_netinfo(uint16_t *pan_id, uint16_t *short_addr, uint8_t *channel,
     }
 }
 
+/* Walk the neighbour table for the one entry that is our parent (the router/coordinator this
+ * End Device attaches to) and read back its link quality. Runs under esp_zb_lock because it is
+ * called from the web thread, not the Zigbee task. Returns false if we have no parent yet. */
+static bool zb_parent_link(uint16_t *pshort, uint8_t *plqi, int8_t *prssi)
+{
+    bool found = false;
+    esp_zb_nwk_info_iterator_t it = 0;
+    esp_zb_nwk_neighbor_info_t nb;
+
+    esp_zb_lock_acquire(portMAX_DELAY);
+    while (esp_zb_nwk_get_next_neighbor(&it, &nb) == ESP_OK) {
+        if (nb.relationship == ESP_ZB_NWK_RELATIONSHIP_PARENT) {
+            if (pshort) *pshort = nb.short_addr;
+            if (plqi)   *plqi   = nb.lqi;
+            if (prssi)  *prssi  = nb.rssi;
+            found = true;
+            break;
+        }
+    }
+    esp_zb_lock_release();
+    return found;
+}
+
+void pp_zigbee_linkinfo(pp_zb_link_t *o)
+{
+    if (!o) return;
+    memset(o, 0, sizeof(*o));
+
+    if (!s_stack_started) { o->coord_last_age_s = UINT32_MAX; return; }
+
+    o->parent_found = zb_parent_link(&o->parent_short, &o->parent_lqi, &o->parent_rssi);
+    o->recent_rssi  = esp_ieee802154_get_recent_rssi();
+    o->recent_lqi   = esp_ieee802154_get_recent_lqi();
+
+    o->rtt_last_ms  = s_coord_rtt_last;
+    o->rtt_min_ms   = (s_coord_rtt_min == 0xFFFF) ? 0 : s_coord_rtt_min;
+    o->rtt_max_ms   = s_coord_rtt_max;
+    o->rtt_avg_ms   = s_coord_replies ? (uint16_t)(s_coord_rtt_sum / s_coord_replies) : 0;
+    o->coord_replies    = s_coord_replies;
+    o->coord_last_age_s = s_coord_resp_us
+                        ? (uint32_t)((esp_timer_get_time() - s_coord_resp_us) / 1000000)
+                        : UINT32_MAX;
+}
+
 /* Ask the coordinator for the ZCL Time attribute. Addressed to the coordinator explicitly
  * (short 0x0000, endpoint 1) rather than broadcast: the answer only matters from the one node
  * that is expected to know, and Zigbee2MQTT answers this cluster. */
@@ -1220,6 +1295,7 @@ void pp_time_request_zigbee(void)
         .attr_number  = 1,
         .attr_field   = &attr,
     };
+    s_coord_req_us = esp_timer_get_time();     /* start the round-trip clock for this read */
     esp_zb_lock_acquire(portMAX_DELAY);
     esp_zb_zcl_read_attr_cmd_req(&req);
     esp_zb_lock_release();

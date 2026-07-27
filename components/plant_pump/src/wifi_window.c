@@ -20,6 +20,7 @@ static const char *TAG = "wifi";
 #include "esp_wifi.h"
 #include "esp_netif.h"
 #include "esp_event.h"
+#include "mdns.h"          /* plantpump.local — find the panel by name, not by DHCP IP */
 #include "esp_coexist.h"
 #include "nvs.h"
 #include "ping/ping_sock.h"
@@ -182,6 +183,21 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     }
 }
 
+/* Advertise plantpump.local (+ _http._tcp) once we have an address, so the panel is reachable
+ * by name whatever DHCP hands out — the fix for "which IP is it on today". Idempotent: mDNS
+ * survives reconnects, so this runs a single time. */
+static void mdns_start_once(void)
+{
+    static bool started = false;
+    if (started) return;
+    if (mdns_init() != ESP_OK) { ESP_LOGW(TAG, "mDNS init failed — reachable by IP only"); return; }
+    mdns_hostname_set(CONFIG_PLANT_PUMP_MDNS_HOST);
+    mdns_instance_name_set("Plant Pump");
+    mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+    started = true;
+    ESP_LOGW(TAG, "mDNS up: http://%s.local/", CONFIG_PLANT_PUMP_MDNS_HOST);
+}
+
 static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg; (void)base; (void)id;
@@ -192,6 +208,7 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     s_connects++;
     s_up_since_us = esp_timer_get_time();
 
+    mdns_start_once();
     ping_start(s_netif, &e->ip_info);
 
     /* The window is only worth opening if something answers on the other end — unless the

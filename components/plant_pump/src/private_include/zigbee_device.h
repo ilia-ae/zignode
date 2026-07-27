@@ -144,6 +144,26 @@ bool pp_zigbee_is_joined(void);
 void pp_zigbee_netinfo(uint16_t *pan_id, uint16_t *short_addr, uint8_t *channel,
                        uint32_t *poll_ms);   /* poll_ms = 0 on a Router build */
 
+/* Link quality and coordinator round-trip, so the panel can answer "does HA still see us, and
+ * how far away are we". parent_* is our uplink (the router/coordinator this device attaches to,
+ * found in the neighbour table); recent_* is the signal of the last frame the radio heard;
+ * rtt_* (ms) is measured on the ZCL Time read the device already issues periodically; and
+ * coord_last_age_s is seconds since the coordinator last answered us (UINT32_MAX = never yet).
+ * A small coord_last_age_s with a good parent LQI is the device-side proof it is still online
+ * to Zigbee2MQTT/Home Assistant. */
+typedef struct {
+    bool     parent_found;
+    uint16_t parent_short;
+    uint8_t  parent_lqi;
+    int8_t   parent_rssi;
+    int8_t   recent_rssi;
+    uint8_t  recent_lqi;
+    uint16_t rtt_last_ms, rtt_min_ms, rtt_max_ms, rtt_avg_ms;
+    uint32_t coord_replies;
+    uint32_t coord_last_age_s;
+} pp_zb_link_t;
+void pp_zigbee_linkinfo(pp_zb_link_t *out);
+
 /* Push attribute updates so HA/Z2M reflect device-initiated changes
  * (button press, auto-water, max-runtime cutoff, moisture reading). */
 void pp_zigbee_report_pump(bool on, uint8_t flags);
