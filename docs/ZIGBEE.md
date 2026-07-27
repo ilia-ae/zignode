@@ -13,6 +13,43 @@ the Zigbee2MQTT external converter. The authoritative firmware is `main/zigbee_d
 Role: **Router (ZCZR)**, mains-powered, native 802.15.4. Basic-cluster identity
 (stamped on EP10): manufacturer name **`ilia-ae`**, model id **`M5NanoH2.PlantPump`**.
 
+## 0. Device role: Router or End Device
+
+The firmware builds as either; pick it in `menuconfig` → *Zigbee* → *Zigbee device type*
+(`CONFIG_ZB_ZCZR` / `CONFIG_ZB_ZED`). The default is **Router**, because a mains-powered pump
+that also extends the mesh is the obvious thing to be.
+
+**Choose End Device if you want Wi-Fi up for long stretches.** One C6 has a single 2.4 GHz
+radio shared by Wi-Fi and 802.15.4, and Espressif's coexistence matrix grades Wi-Fi STA
+connected with a Zigbee **Router** as *"supported but the performance is unstable"*, and with
+an **End Device** as stable. Measured here, on the Router role, with the Wi-Fi window open:
+
+| | |
+|---|---|
+| Commands **to** the pump (on/off) | all arrived — the safety-critical direction held up |
+| Reports **from** the pump | largely lost; the coordinator logged 11 failures in ~30 s |
+| Wi-Fi latency to the device | 335 ms average, 1047 ms worst (42 ms best) |
+
+So the radio is shared honestly rather than gracefully: the device can still be *told* what to
+do, but it stops being able to *say* anything reliably. That is fine for a few minutes of
+maintenance and wrong as a permanent arrangement.
+
+Image size, same firmware, C6: Router 1 179 152 B, **End Device 1 063 296 B** — the End Device
+stack is ~116 KB lighter.
+
+### Polling (End Device only)
+
+`CONFIG_PLANT_PUMP_ZED_POLL_MS` (default **60 000**, once a minute) and, in a debug build,
+`CONFIG_PLANT_PUMP_ZED_POLL_DEBUG_MS` (default **5 000**, twelve times a minute). The rate can
+also be changed live over `0xFC00` attribute `0x0054 zed_poll_s` while tuning — that write is
+deliberately **not** persisted, so a reboot returns to the built-in value.
+
+> Polling is **not** command latency here. This firmware never calls `esp_zb_sleep_enable()`,
+> so an End Device keeps its receiver on and commands arrive immediately; the poll is how it
+> collects anything the parent buffered and how it avoids being aged out. If you ever make it
+> sleepy, the poll interval becomes the worst-case delay for "turn the pump off" — and at
+> 60 s that would be far too long for a pump.
+
 ## 1. Endpoint / cluster map
 
 | EP | Name | HA device id | Server clusters | Meaning |

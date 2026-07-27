@@ -95,6 +95,11 @@
 #define ATTR_WIFI_IP4         0x0052  /* u32, RO: IPv4 address, 0 when not connected           */
 #define ATTR_WIFI_LEFT_MIN    0x0053  /* u16, RO: minutes left before it closes itself         */
 
+/* End Device only: how often we poll the parent, in SECONDS. Lets the rate be tuned against a
+ * live network without reflashing; not persisted, so a reboot returns to the Kconfig value.
+ * Ignored (UNSUPPORTED) on a Router build. */
+#define ATTR_ZED_POLL_S       0x0054  /* u16, RW */
+
 /* Mirror the engine's live state into the read-only 0xFC00 diagnostics attributes. */
 void pp_zigbee_report_engine(void);
 

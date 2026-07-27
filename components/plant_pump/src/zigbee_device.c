@@ -88,6 +88,19 @@ static const char *TAG = "zb";
 #ifndef MAX_CHILDREN
 #define MAX_CHILDREN  10
 #endif
+#if defined(CONFIG_ZB_ZED)
+/* Configured parent-poll interval. A debug build polls far more often so join and delivery
+ * problems are visible in seconds instead of a minute. */
+static inline uint32_t poll_interval_ms(void)
+{
+#if CONFIG_ZB_DEBUG_MODE
+    return CONFIG_PLANT_PUMP_ZED_POLL_DEBUG_MS;
+#else
+    return CONFIG_PLANT_PUMP_ZED_POLL_MS;
+#endif
+}
+#endif
+
 #ifndef ESP_ZB_ZR_CONFIG
 #define ESP_ZB_ZR_CONFIG()                                    \
     {                                                         \
@@ -221,6 +234,12 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u8  = (uint8_t)pp_wifi_state();   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_STATE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_IP4,      ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_LEFT_MIN, ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+#if defined(CONFIG_ZB_ZED)
+    u16 = (uint16_t)(poll_interval_ms() / 1000);
+#else
+    u16 = 0;                          /* Router: polling does not apply */
+#endif
+    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ZED_POLL_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
 
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
@@ -668,6 +687,19 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             }
             return r;
         }
+        case ATTR_ZED_POLL_S: {
+#if defined(CONFIG_ZB_ZED)
+            uint16_t s = *(uint16_t *)val;
+            if (s == 0) return ESP_ERR_INVALID_ARG;
+            esp_zb_set_default_long_poll_interval((uint32_t)s * 1000u);
+            ESP_LOGW(TAG, "parent poll interval -> %us (%.1f/min, until reboot)",
+                     (unsigned)s, 60.0 / (double)s);
+            return ESP_OK;                       /* deliberately not persisted */
+#else
+            ESP_LOGW(TAG, "poll interval ignored: this build is a Router, not an End Device");
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        }
         case ATTR_WIFI_WINDOW: {
             /* Minutes to stay reachable over HTTP; 0 closes it now. The module clamps to the
              * configured maximum and refuses outright while the pump is running. */
@@ -952,9 +984,23 @@ static void esp_zb_task(void *arg)
 #if defined(CONFIG_ZB_ZCZR)
     esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZR_CONFIG();     /* mains-powered Router */
 #else
-    esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();    /* sleepy End Device */
+    esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();    /* End Device (receiver stays on) */
 #endif
     esp_zb_init(&zb_nwk_cfg);
+
+#if defined(CONFIG_ZB_ZED)
+    /* How often we ask the parent for anything it buffered, and keep it from aging us out.
+     * Not command latency: this firmware never calls esp_zb_sleep_enable(), so the receiver
+     * stays on and commands arrive immediately either way.
+     *
+     * The header marks this "used internally by the SDK", and there is no other lever in
+     * esp-zigbee-lib 1.6.x — the ZCL Poll Control cluster only lets a *coordinator* dictate
+     * the rate to us. It works; if a future SDK exposes something better, prefer that. */
+    const uint32_t poll_ms = poll_interval_ms();
+    esp_zb_set_default_long_poll_interval(poll_ms);
+    ESP_LOGI(TAG, "End Device: polling the parent every %lu ms (%.1f/min)",
+             (unsigned long)poll_ms, 60000.0 / (double)poll_ms);
+#endif
 
 #if CONFIG_ZB_DEBUG_MODE
     zb_esp_trace_config(4, 0x0000004CU);   /* MAC|NWK|ZDO — join diagnostics */

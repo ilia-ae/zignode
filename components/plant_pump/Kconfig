@@ -43,6 +43,38 @@ menu "Plant Pump"
             Adds the ZCL OTA Upgrade cluster (client) to the pump endpoint. Requires
             the dual-slot partition table (ota_0/ota_1) and a Zigbee OTA image server.
 
+    config PLANT_PUMP_ZED_POLL_MS
+        int "End Device: how often to poll the parent (ms)"
+        depends on ZB_ZED
+        range 1000 3600000
+        default 60000
+        help
+            Only applies to the End Device role (esp-zigbee-lib's ZB_ZED). Choose the role
+            itself in "Zigbee" -> "Zigbee device type"; this component works as either.
+
+            WHY YOU MIGHT WANT End Device: Espressif's coexistence matrix grades Wi-Fi STA
+            connected together with a Zigbee ROUTER as unstable, and with an End Device as
+            stable. Measured here with the Wi-Fi window open on the Router role: commands to
+            the pump still arrived, but the reports coming back were largely lost and the
+            coordinator logged repeated failures. If you want Wi-Fi up for long stretches,
+            End Device is the supportable way to get it.
+
+            WHAT IT COSTS: the device stops relaying for other Zigbee devices, and it needs a
+            parent within range. This firmware never calls esp_zb_sleep_enable(), so the
+            receiver stays on and commands are NOT delayed by this interval — polling is how
+            the device collects anything its parent buffered, and keeps the parent from aging
+            it out. 60000 ms is once a minute.
+
+    config PLANT_PUMP_ZED_POLL_DEBUG_MS
+        int "End Device: poll interval in a debug build (ms)"
+        depends on ZB_ZED
+        range 250 600000
+        default 5000
+        help
+            Used instead of the value above when CONFIG_ZB_DEBUG_MODE is on: 5000 ms is
+            twelve polls a minute, which makes join and delivery problems observable instead
+            of something you wait a minute to see.
+
     config PLANT_PUMP_ENABLE_WIFI
         bool "Enable the Wi-Fi maintenance window (ESP32-C6 only)"
         depends on SOC_WIFI_SUPPORTED

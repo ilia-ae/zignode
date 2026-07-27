@@ -108,6 +108,7 @@ const ATTRS = [
     {prop: 'wifi_state',        id: 0x0051, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: '0 off, 1 connecting, 2 connected, 3 refused (pump was running), 4 failed, 5 not built in'},
     {prop: 'wifi_ip4',          id: 0x0052, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', desc: 'IPv4 address as a 32-bit number while the window is open; 0 otherwise'},
     {prop: 'wifi_window_left',  id: 0x0053, type: T.U16, access: 'STATE_GET', cat: 'diagnostic', unit: 'min', desc: 'Minutes before the window closes itself'},
+    {prop: 'zed_poll_s',        id: 0x0054, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 1, max: 3600, desc: 'End Device role only: how often the device polls its parent. Does NOT delay commands (the receiver stays on) — it is how buffered messages are collected. Not persisted: a reboot returns to the built-in value. Ignored on a Router build'},
 ];
 
 const PUMP_MODE_ID = 0x0009;
