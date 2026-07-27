@@ -77,3 +77,14 @@ const pp_board_t *pp_board(void);
 /* Call FIRST, before the Zigbee stack starts: drives the RF front end on boards that have one
  * and is a no-op on boards that do not. */
 esp_err_t pp_board_early_init(void);
+
+/* Antenna select, on boards that have one (rf_ant_sel != GPIO_NUM_NC).
+ *
+ * The XIAO C6 carries a ceramic chip antenna and a u.FL connector, switched by a GPIO. The
+ * on-board one is the sane default — it needs no parts and measures fine — but a pump inside a
+ * metal enclosure or behind a wall is exactly the case where an external whip earns its keep,
+ * and re-flashing to find out is a poor way to experiment. Persisted in NVS.
+ *
+ * Both radios share this switch: changing it moves Wi-Fi and Zigbee together. */
+bool      pp_board_antenna_external(void);
+esp_err_t pp_board_set_antenna(bool external);

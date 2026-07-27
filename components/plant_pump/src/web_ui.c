@@ -37,6 +37,9 @@ static const char *TAG = "web";
 #include "event_log.h"
 #include "plant_pump.h"
 #include "time_source.h"
+#include "board.h"
+#include "esp_system.h"
+#include "esp_heap_caps.h"
 #include "zigbee_device.h"
 #include "esp_wifi.h"
 
@@ -115,57 +118,84 @@ static esp_err_t h_status(httpd_req_t *req)
     uint16_t pan = 0, shrt = 0xFFFF; uint8_t zch = 0; uint32_t poll_ms = 0;
     pp_zigbee_netinfo(&pan, &shrt, &zch, &poll_ms);
 
-    /* Wi-Fi facts come from the driver rather than from what we asked for: the point of a
-     * diagnostics page is to show what IS, not what was configured. */
     wifi_ap_record_t ap = {0};
     const bool assoc = (esp_wifi_sta_get_ap_info(&ap) == ESP_OK);
     const uint32_t ip = pp_wifi_ip4();
+
+    esp_netif_ip_info_t ipi = {0};
+    esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (nif) esp_netif_get_ip_info(nif, &ipi);
+
+    uint32_t prtt = 0, psent = 0, plost = 0; char ptarget[16] = "";
+    pp_wifi_ping_stats(&prtt, &psent, &plost, ptarget, sizeof(ptarget));
+    uint32_t rmin = 0, rmax = 0, ravg = 0, conns = 0, drops = 0, upl = 0;
+    pp_wifi_link_stats(&rmin, &rmax, &ravg, &conns, &drops, &upl);
+
+    uint32_t zbsync = 0, ntsync = 0; int32_t toff = 0, utcoff = 0;
+    pp_time_stats(&zbsync, &ntsync, &toff, &utcoff);
 
     char localbuf[24] = "";
     if (pp_time_source() != PP_TIME_NONE) {
         time_t nowt = time(NULL);
         struct tm lt;
         localtime_r(&nowt, &lt);
-        strftime(localbuf, sizeof(localbuf), "%Y-%m-%d %H:%M", &lt);
+        strftime(localbuf, sizeof(localbuf), "%Y-%m-%d %H:%M:%S", &lt);
     }
 
-    uint32_t prtt = 0, psent = 0, plost = 0; char ptarget[16] = "";
-    pp_wifi_ping_stats(&prtt, &psent, &plost, ptarget, sizeof(ptarget));
+    const uint32_t run_s = pp_pump_total_run_s();
 
-    char buf[900];
+    char buf[1700];
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
-        "\"moisture\":%d,\"moisture_age\":%u,\"today_s\":%u,\"runs\":%u,\"serial\":%lu,"
-        "\"window_left\":%u,\"uptime\":%lu,\"flags\":%u,"
+        "\"moisture\":%d,\"moisture_age\":%u,\"moisture_src\":%d,"
+        "\"today_s\":%u,\"runs\":%u,\"serial\":%lu,\"flags\":%u,"
+        "\"total_run_s\":%lu,\"energy_wh\":%lu,\"uptime\":%lu,"
+        "\"heap\":%lu,\"heap_min\":%lu,\"reset_reason\":%d,\"events\":%u,"
         "\"zb_joined\":%d,\"zb_role\":\"%s\",\"zb_pan\":%u,\"zb_short\":%u,"
-        "\"zb_channel\":%u,\"zb_poll_ms\":%lu,"
+        "\"zb_channel\":%u,\"zb_poll_ms\":%lu,\"zb_ota_mfr\":%u,\"zb_ota_type\":%u,"
+        "\"zb_ota_ver\":%lu,"
         "\"wifi_state\":%d,\"wifi_ssid\":\"%s\",\"wifi_rssi\":%d,\"wifi_channel\":%u,"
-        "\"ip\":\"%u.%u.%u.%u\","
-        "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
-        "\"total_run_s\":%lu,\"energy_wh\":%lu,"
-        "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\"}",
+        "\"wifi_bssid\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"wifi_phy\":\"%s\","
+        "\"ip\":\"%u.%u.%u.%u\",\"gw\":\"" IPSTR "\",\"mask\":\"" IPSTR "\","
+        "\"wifi_up_s\":%lu,\"wifi_connects\":%lu,\"wifi_drops\":%lu,\"window_left\":%u,"
+        "\"antenna_ext\":%d,\"web_autostart\":%d,"
+        "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_min\":%lu,\"ping_max\":%lu,"
+        "\"ping_avg\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
+        "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\",\"utc_offset\":%ld,"
+        "\"time_zb_syncs\":%lu,\"time_sntp_syncs\":%lu,\"time_offset\":%ld}",
         plant_pump_version(), pp_pump_is_on() ? 1 : 0, pp_we_is_enabled() ? 1 : 0,
-        (int)pp_we_state(), (int)pp_we_last_veto(), moist, (unsigned)age,
+        (int)pp_we_state(), (int)pp_we_last_veto(), moist, (unsigned)age, (int)src,
         (unsigned)pp_we_today_run_s(), (unsigned)pp_we_today_runs(),
-        (unsigned long)pp_wp_serial(), (unsigned)pp_wifi_remaining_min(),
-        (unsigned long)(esp_timer_get_time() / 1000000), (unsigned)pp_pump_status_flags(),
+        (unsigned long)pp_wp_serial(), (unsigned)pp_pump_status_flags(),
+        (unsigned long)run_s,
+        (unsigned long)(((uint64_t)run_s * CONFIG_PLANT_PUMP_POWER_MW) / 3600000ULL),
+        (unsigned long)(esp_timer_get_time() / 1000000),
+        (unsigned long)esp_get_free_heap_size(), (unsigned long)esp_get_minimum_free_heap_size(),
+        (int)esp_reset_reason(), (unsigned)pp_event_log_count(),
         pp_zigbee_is_joined() ? 1 : 0,
 #if defined(CONFIG_ZB_ZED)
         "end device",
 #else
         "router",
 #endif
-        (unsigned)pan, (unsigned)shrt, (unsigned)zch,
-        (unsigned long)poll_ms,
+        (unsigned)pan, (unsigned)shrt, (unsigned)zch, (unsigned long)poll_ms,
+        (unsigned)PUMP_MANUF_CODE, (unsigned)CONFIG_PLANT_PUMP_OTA_IMAGE_TYPE,
+        (unsigned long)CONFIG_PLANT_PUMP_OTA_FILE_VERSION,
         (int)pp_wifi_state(), assoc ? (const char *)ap.ssid : "", assoc ? ap.rssi : 0,
         assoc ? ap.primary : 0,
+        ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5],
+        assoc ? (ap.phy_11ax ? "11ax" : ap.phy_11n ? "11n" : ap.phy_11g ? "11g" : "11b") : "-",
         (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
         (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF),
-        ptarget, (unsigned long)prtt, (unsigned long)psent, (unsigned long)plost,
-        (unsigned long)pp_pump_total_run_s(),
-        (unsigned long)(((uint64_t)pp_pump_total_run_s() * CONFIG_PLANT_PUMP_POWER_MW) / 3600000ULL),
+        IP2STR(&ipi.gw), IP2STR(&ipi.netmask),
+        (unsigned long)upl, (unsigned long)conns, (unsigned long)drops,
+        (unsigned)pp_wifi_remaining_min(),
+        pp_board_antenna_external() ? 1 : 0, pp_web_autostart() ? 1 : 0,
+        ptarget, (unsigned long)prtt, (unsigned long)rmin, (unsigned long)rmax,
+        (unsigned long)ravg, (unsigned long)psent, (unsigned long)plost,
         (int)pp_time_source(),
-        (unsigned long)(pp_time_age_s() == UINT32_MAX ? 0 : pp_time_age_s()), localbuf);
+        (unsigned long)(pp_time_age_s() == UINT32_MAX ? 0 : pp_time_age_s()), localbuf,
+        (long)utcoff, (unsigned long)zbsync, (unsigned long)ntsync, (long)toff);
 
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, buf, n);
@@ -218,6 +248,31 @@ static esp_err_t h_run(httpd_req_t *req)
         return httpd_resp_sendstr(req, esp_err_to_name(err));
     }
     return httpd_resp_sendstr(req, rule == 255 ? "cycle aborted" : "rule started (gates still apply)");
+}
+
+static esp_err_t h_web(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    char body[64];
+    if (read_body(req, body, sizeof(body)) < 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+    const bool on = json_int(body, "autostart", 1) != 0;
+    pp_web_set_autostart(on);
+    return httpd_resp_sendstr(req, on ? "panel will start with Wi-Fi"
+                                      : "panel will NOT start with Wi-Fi (Zigbee can turn it back on)");
+}
+
+static esp_err_t h_antenna(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    char body[64];
+    if (read_body(req, body, sizeof(body)) < 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+    const bool ext = json_int(body, "external", 0) != 0;
+    esp_err_t e = pp_board_set_antenna(ext);
+    if (e != ESP_OK) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, esp_err_to_name(e));
+    }
+    return httpd_resp_sendstr(req, ext ? "external antenna (u.FL)" : "on-board ceramic antenna");
 }
 
 static esp_err_t h_reboot(httpd_req_t *req)
@@ -431,7 +486,7 @@ esp_err_t pp_web_start(void)
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 14;
     cfg.stack_size       = 6144;           /* the OTA handler does flash work */
     cfg.recv_wait_timeout = 15;            /* a 1 MB upload over a shared radio is not instant */
     cfg.send_wait_timeout = 15;
@@ -447,6 +502,8 @@ esp_err_t pp_web_start(void)
         {.uri = "/api/auto",    .method = HTTP_POST, .handler = h_auto},
         {.uri = "/api/run",     .method = HTTP_POST, .handler = h_run},
         {.uri = "/api/reboot",  .method = HTTP_POST, .handler = h_reboot},
+        {.uri = "/api/antenna", .method = HTTP_POST, .handler = h_antenna},
+        {.uri = "/api/web",     .method = HTTP_POST, .handler = h_web},
         {.uri = "/api/rules",   .method = HTTP_GET,  .handler = h_rules},
         {.uri = "/api/rule",    .method = HTTP_POST, .handler = h_rule_put},
         {.uri = "/api/log",     .method = HTTP_GET,  .handler = h_log},

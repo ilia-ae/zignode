@@ -70,6 +70,9 @@ static bool load_credentials(char *ssid, size_t ssid_len, char *pass, size_t pas
 static esp_ping_handle_t s_ping;
 static volatile uint32_t s_ping_rtt, s_ping_sent, s_ping_lost;
 static char              s_ping_target[16];
+static volatile uint32_t s_rtt_min = UINT32_MAX, s_rtt_max, s_rtt_sum, s_rtt_n;
+static volatile uint32_t s_connects, s_drops;
+static volatile int64_t  s_up_since_us;
 
 static void ping_ok(esp_ping_handle_t hdl, void *args)
 {
@@ -78,6 +81,9 @@ static void ping_ok(esp_ping_handle_t hdl, void *args)
     esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &rtt, sizeof(rtt));
     s_ping_rtt = rtt;
     s_ping_sent++;
+    if (rtt < s_rtt_min) s_rtt_min = rtt;
+    if (rtt > s_rtt_max) s_rtt_max = rtt;
+    s_rtt_sum += rtt; s_rtt_n++;
 }
 
 static void ping_timeout(esp_ping_handle_t hdl, void *args)
@@ -128,6 +134,18 @@ static void ping_stop(void)
     s_ping = NULL;
 }
 
+void pp_wifi_link_stats(uint32_t *rtt_min, uint32_t *rtt_max, uint32_t *rtt_avg,
+                        uint32_t *connects, uint32_t *drops, uint32_t *up_s)
+{
+    if (rtt_min)  *rtt_min  = (s_rtt_min == UINT32_MAX) ? 0 : s_rtt_min;
+    if (rtt_max)  *rtt_max  = s_rtt_max;
+    if (rtt_avg)  *rtt_avg  = s_rtt_n ? (s_rtt_sum / s_rtt_n) : 0;
+    if (connects) *connects = s_connects;
+    if (drops)    *drops    = s_drops;
+    if (up_s)     *up_s     = s_up_since_us
+                            ? (uint32_t)((esp_timer_get_time() - s_up_since_us) / 1000000) : 0;
+}
+
 void pp_wifi_ping_stats(uint32_t *rtt_ms, uint32_t *sent, uint32_t *lost,
                         char *target, size_t target_len)
 {
@@ -149,6 +167,7 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     case WIFI_EVENT_STA_DISCONNECTED:
         s_ip4 = 0;
         if (s_state == PP_WIFI_OFF) break;              /* we are the ones closing it */
+        s_drops++;
         if (++s_tries <= MAX_ASSOC_TRIES) {
             ESP_LOGW(TAG, "disconnected, retry %d/%d", s_tries, MAX_ASSOC_TRIES);
             esp_wifi_connect();
@@ -170,6 +189,8 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     s_ip4   = e->ip_info.ip.addr;
     s_tries = 0;
     s_state = PP_WIFI_CONNECTED;
+    s_connects++;
+    s_up_since_us = esp_timer_get_time();
 
     ping_start(s_netif, &e->ip_info);
 
@@ -380,6 +401,12 @@ void      pp_wifi_close(void) { }
 pp_wifi_state_t pp_wifi_state(void) { return PP_WIFI_DISABLED; }
 uint32_t        pp_wifi_ip4(void) { return 0; }
 uint16_t        pp_wifi_remaining_min(void) { return 0; }
+void pp_wifi_link_stats(uint32_t *a, uint32_t *b, uint32_t *c,
+                        uint32_t *d, uint32_t *e, uint32_t *f)
+{
+    if (a) *a = 0; if (b) *b = 0; if (c) *c = 0;
+    if (d) *d = 0; if (e) *e = 0; if (f) *f = 0;
+}
 void pp_wifi_ping_stats(uint32_t *rtt_ms, uint32_t *sent, uint32_t *lost,
                         char *target, size_t target_len)
 {

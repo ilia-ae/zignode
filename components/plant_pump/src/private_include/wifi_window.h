@@ -59,3 +59,8 @@ uint16_t        pp_wifi_remaining_min(void);  /* 0 when closed or always-on     
  * `rtt_ms` is the last round trip (0 = no reply yet); any pointer may be NULL. */
 void pp_wifi_ping_stats(uint32_t *rtt_ms, uint32_t *sent, uint32_t *lost,
                         char *target, size_t target_len);
+
+/* Round-trip spread and link churn. An average hides exactly the thing that matters when two
+ * radios share one antenna: the worst case. */
+void pp_wifi_link_stats(uint32_t *rtt_min, uint32_t *rtt_max, uint32_t *rtt_avg,
+                        uint32_t *connects, uint32_t *drops, uint32_t *up_s);

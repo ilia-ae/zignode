@@ -15,6 +15,7 @@
 
 #include "esp_log.h"
 #include "driver/gpio.h"
+#include "nvs.h"
 
 static const char *TAG = "board";
 
@@ -75,6 +76,39 @@ __attribute__((weak)) const pp_board_t *pp_board(void)
     return &s_board;
 }
 
+#define NVS_NS       "plantpump"
+#define NVS_KEY_ANT  "ant_ext"
+
+bool pp_board_antenna_external(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;                       /* on-board ceramic by default */
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_u8(h, NVS_KEY_ANT, &v) != ESP_OK) v = 0;
+        nvs_close(h);
+    }
+    return v != 0;
+}
+
+esp_err_t pp_board_set_antenna(bool external)
+{
+    const pp_board_t *b = pp_board();
+    if (b->rf_ant_sel == GPIO_NUM_NC) return ESP_ERR_NOT_SUPPORTED;
+
+    /* HIGH selects the u.FL connector on the XIAO C6, LOW the on-board ceramic. */
+    gpio_set_level(b->rf_ant_sel, external ? 1 : 0);
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(h, NVS_KEY_ANT, external ? 1 : 0);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGW(TAG, "antenna -> %s", external ? "external (u.FL)" : "on-board ceramic");
+    return err;
+}
+
 esp_err_t pp_board_early_init(void)
 {
     const pp_board_t *b = pp_board();
@@ -104,9 +138,15 @@ esp_err_t pp_board_early_init(void)
         return err;
     }
     gpio_set_level(b->rf_switch_pwr, 0);                              /* power the switch ON */
-    if (b->rf_ant_sel != GPIO_NUM_NC) gpio_set_level(b->rf_ant_sel, 0);  /* on-board ceramic */
 
-    ESP_LOGI(TAG, "%s: RF switch ON (GPIO%d=0), antenna=ceramic (GPIO%d=0)",
-             b->name, (int)b->rf_switch_pwr, (int)b->rf_ant_sel);
+    /* Restore the stored choice rather than forcing ceramic: a device deployed behind a wall
+     * on an external whip must come back on that whip after a power cut, not lose the network
+     * until someone reconfigures it. */
+    const bool ext = pp_board_antenna_external();
+    if (b->rf_ant_sel != GPIO_NUM_NC) gpio_set_level(b->rf_ant_sel, ext ? 1 : 0);
+
+    ESP_LOGI(TAG, "%s: RF switch ON (GPIO%d=0), antenna=%s (GPIO%d=%d)",
+             b->name, (int)b->rf_switch_pwr, ext ? "external u.FL" : "on-board ceramic",
+             (int)b->rf_ant_sel, ext ? 1 : 0);
     return ESP_OK;
 }

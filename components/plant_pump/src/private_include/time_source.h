@@ -42,6 +42,13 @@ esp_err_t pp_time_init(void);
 bool pp_time_of_day(uint16_t *minutes_past_midnight, uint8_t *dow_bit);
 
 pp_time_src_t pp_time_source(void);
+
+/* Telemetry. `last_offset_s` is how far the newest reading was from the clock we already had —
+ * i.e. observed drift or disagreement between the two sources, which is the number that tells
+ * you whether the Zigbee clock is worth anything. `utc_offset_s` is the timezone offset in
+ * effect. Any pointer may be NULL. */
+void pp_time_stats(uint32_t *zb_syncs, uint32_t *sntp_syncs,
+                   int32_t *last_offset_s, int32_t *utc_offset_s);
 uint32_t      pp_time_age_s(void);        /* seconds since the last successful sync */
 
 /* Called by the Zigbee layer when the coordinator answers a Time-cluster read.

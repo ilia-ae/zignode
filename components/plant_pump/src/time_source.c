@@ -35,6 +35,8 @@ static const char *TAG = "time";
 static volatile pp_time_src_t s_src;
 static volatile int64_t       s_synced_at_us;
 static esp_timer_handle_t     s_poll;
+static volatile uint32_t      s_syncs[3];        /* indexed by pp_time_src_t */
+static volatile int32_t       s_last_offset_s;
 
 static void adopt(time_t unix_s, pp_time_src_t src)
 {
@@ -47,6 +49,11 @@ static void adopt(time_t unix_s, pp_time_src_t src)
     if (src == PP_TIME_ZIGBEE && s_src == PP_TIME_SNTP && pp_time_age_s() < SNTP_PREFERRED_S) {
         return;                                   /* SNTP is fresh; leave it alone */
     }
+
+    /* Record how far off we were BEFORE adopting: that difference is the only measurement we
+     * have of whether the two sources agree, and of how badly the clock drifts between syncs. */
+    if (s_src != PP_TIME_NONE) s_last_offset_s = (int32_t)(unix_s - time(NULL));
+    if (src <= PP_TIME_SNTP) s_syncs[src]++;
 
     struct timeval tv = { .tv_sec = unix_s, .tv_usec = 0 };
     settimeofday(&tv, NULL);
@@ -139,6 +146,23 @@ bool pp_time_of_day(uint16_t *minutes_past_midnight, uint8_t *dow_bit)
 }
 
 pp_time_src_t pp_time_source(void) { return s_src; }
+
+void pp_time_stats(uint32_t *zb_syncs, uint32_t *sntp_syncs,
+                   int32_t *last_offset_s, int32_t *utc_offset_s)
+{
+    if (zb_syncs)      *zb_syncs      = s_syncs[PP_TIME_ZIGBEE];
+    if (sntp_syncs)    *sntp_syncs    = s_syncs[PP_TIME_SNTP];
+    if (last_offset_s) *last_offset_s = s_last_offset_s;
+    if (utc_offset_s) {
+        /* newlib here has no tm_gmtoff, so derive it: take the UTC breakdown, ask mktime to
+         * read it back as LOCAL, and the difference is the offset in effect. */
+        time_t now = time(NULL);
+        struct tm gt;
+        gmtime_r(&now, &gt);
+        gt.tm_isdst = 0;
+        *utc_offset_s = (int32_t)difftime(now, mktime(&gt));
+    }
+}
 
 uint32_t pp_time_age_s(void)
 {
