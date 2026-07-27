@@ -282,7 +282,7 @@ esp_err_t pp_pump_set(bool on_req)
     return r;
 }
 
-esp_err_t pp_pump_run_for(uint16_t run_s)
+esp_err_t pp_pump_run_for(uint16_t run_s, bool manual)
 {
     bool on; uint8_t fl; pump_state_cb_t cb;
     esp_err_t r;
@@ -290,13 +290,15 @@ esp_err_t pp_pump_run_for(uint16_t run_s)
     LOCK();
     uint16_t cap = effective_cap_s();
     s_run_limit_s = (run_s == 0 || run_s > cap) ? cap : run_s;
+    s_src = manual ? PUMP_SRC_MANUAL : PUMP_SRC_AUTO;
     if (s_on) {
         /* already running: re-arm the hard cutoff to the NEW limit (honor the contract) */
         s_on_since_us = esp_timer_get_time();
         r = arm_watchdog_locked();
     } else {
-        s_src = PUMP_SRC_AUTO;
-        r = set_locked(true, false);   /* auto-water: keep min-off cooldown */
+        /* A human dose bypasses the min-off cooldown exactly like the ON button; an automatic
+         * pulse keeps it so the engine cannot rapid-cycle the motor. */
+        r = set_locked(true, manual);
     }
     on = s_on; fl = s_flags; cb = s_cb;
     UNLOCK();
@@ -340,6 +342,14 @@ uint16_t pp_pump_remaining_s(void)
     }
     UNLOCK();
     return rem;
+}
+
+uint16_t pp_pump_elapsed_s(void)
+{
+    LOCK();
+    uint16_t v = s_on ? (uint16_t)((esp_timer_get_time() - s_on_since_us) / 1000000LL) : 0;
+    UNLOCK();
+    return v;
 }
 
 uint32_t pp_pump_total_run_s(void)

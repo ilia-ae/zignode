@@ -160,6 +160,7 @@ static esp_err_t h_status(httpd_req_t *req)
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
         "\"moisture\":%d,\"moisture_age\":%u,\"moisture_src\":%d,"
+        "\"pump_elapsed\":%u,\"pump_left\":%u,"
         "\"today_s\":%u,\"runs\":%u,\"serial\":%lu,\"flags\":%u,"
         "\"total_run_s\":%lu,\"energy_wh\":%lu,\"uptime\":%lu,"
         "\"heap\":%lu,\"heap_min\":%lu,\"heap_total\":%lu,\"heap_largest\":%lu,"
@@ -179,6 +180,7 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"time_zb_syncs\":%lu,\"time_sntp_syncs\":%lu,\"time_offset\":%ld}",
         plant_pump_version(), pp_pump_is_on() ? 1 : 0, pp_we_is_enabled() ? 1 : 0,
         (int)pp_we_state(), (int)pp_we_last_veto(), moist, (unsigned)age, (int)src,
+        (unsigned)pp_pump_elapsed_s(), (unsigned)pp_pump_remaining_s(),
         (unsigned)pp_we_today_run_s(), (unsigned)pp_we_today_runs(),
         (unsigned long)pp_wp_serial(), (unsigned)pp_pump_status_flags(),
         (unsigned long)run_s,
@@ -407,6 +409,19 @@ static esp_err_t h_log(httpd_req_t *req)
     return httpd_resp_send(req, buf, n);
 }
 
+/* Turn a refused pump start into a sentence a person can read, instead of the raw
+ * "ESP_ERR_INVALID_STATE". The reason is whichever gate the refusal just flagged. A manual dose
+ * bypasses the min-off cooldown, so in practice only the firmware lock or dry-run protection can
+ * still refuse it — and now they say so. */
+static const char *pump_reason(esp_err_t e)
+{
+    uint8_t f = pp_pump_status_flags();
+    if (f & PUMP_FLAG_INHIBITED)    return "locked for a firmware update — try again once it finishes";
+    if (f & PUMP_FLAG_DRYRUN_BLOCK) return "dry-run protection: no water available (check the sensor)";
+    if (f & PUMP_FLAG_COOLDOWN)     return "cooling down between automatic runs — one moment";
+    return esp_err_to_name(e);
+}
+
 static esp_err_t h_pump(httpd_req_t *req)
 {
     if (!auth_ok(req)) return deny(req);
@@ -421,10 +436,11 @@ static esp_err_t h_pump(httpd_req_t *req)
      * browser closes, the Wi-Fi drops or the page never sends the off. */
     const int secs = json_int(body, "for", 0);
     if (secs > 0) {
-        esp_err_t e = pp_pump_run_for((uint16_t)secs);
+        esp_err_t e = pp_pump_run_for((uint16_t)secs, true);   /* manual dose: no cooldown gate */
         if (e != ESP_OK) {
+            ESP_LOGW(TAG, "manual dose refused: %s", esp_err_to_name(e));
             httpd_resp_set_status(req, "409 Conflict");
-            return httpd_resp_sendstr(req, esp_err_to_name(e));
+            return httpd_resp_sendstr(req, pump_reason(e));
         }
         char msg[48];
         snprintf(msg, sizeof(msg), "running for %ds", secs);

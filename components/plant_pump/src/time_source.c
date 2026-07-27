@@ -154,13 +154,24 @@ void pp_time_stats(uint32_t *zb_syncs, uint32_t *sntp_syncs,
     if (sntp_syncs)    *sntp_syncs    = s_syncs[PP_TIME_SNTP];
     if (last_offset_s) *last_offset_s = s_last_offset_s;
     if (utc_offset_s) {
-        /* newlib here has no tm_gmtoff, so derive it: take the UTC breakdown, ask mktime to
-         * read it back as LOCAL, and the difference is the offset in effect. */
+        /* newlib here has no tm_gmtoff. The obvious workaround — mktime() on the UTC breakdown
+         * — needs an tm_isdst, and forcing 0 makes libc assume STANDARD time, so the answer is
+         * an hour short exactly while daylight saving is active. Compare the two breakdowns
+         * directly instead: no guessing, correct in every zone. */
         time_t now = time(NULL);
-        struct tm gt;
+        struct tm lt, gt;
+        localtime_r(&now, &lt);
         gmtime_r(&now, &gt);
-        gt.tm_isdst = 0;
-        *utc_offset_s = (int32_t)difftime(now, mktime(&gt));
+
+        int32_t off = (int32_t)((lt.tm_hour - gt.tm_hour) * 3600
+                              + (lt.tm_min  - gt.tm_min)  * 60
+                              + (lt.tm_sec  - gt.tm_sec));
+        /* The two can land on different days; year-end is the case people forget. */
+        int dday = lt.tm_yday - gt.tm_yday;
+        if (lt.tm_year != gt.tm_year) dday = (lt.tm_year > gt.tm_year) ? 1 : -1;
+        if      (dday ==  1) off += 86400;
+        else if (dday == -1) off -= 86400;
+        *utc_offset_s = off;
     }
 }
 

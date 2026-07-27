@@ -274,7 +274,7 @@ static bool start_pulse(const pp_wp_rule_t *r, uint8_t idx)
     if (pulse > budget_left) pulse = budget_left;   /* never exceed the daily allowance */
     if (pulse == 0) return false;
 
-    esp_err_t rc = pp_pump_run_for(pulse);          /* max-runtime + min-off + dry-run */
+    esp_err_t rc = pp_pump_run_for(pulse, false);   /* automatic: max-runtime + min-off + dry-run */
     if (rc != ESP_OK) {
         uint8_t fl = pp_pump_status_flags();
         if ((fl & PUMP_FLAG_COOLDOWN) && s_cooldown_tries < WE_COOLDOWN_TRIES) {

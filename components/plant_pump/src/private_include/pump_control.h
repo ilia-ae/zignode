@@ -63,14 +63,21 @@ uint32_t   pp_pump_run_seq(void);
 esp_err_t pp_pump_set(bool on);
 bool pp_pump_is_on(void);
 
-/* Turn on and auto-off after run_s seconds (clamped to max_runtime_s). */
-esp_err_t pp_pump_run_for(uint16_t run_s);
+/* Turn on and auto-off after run_s seconds (clamped to max_runtime_s). `manual` marks a
+ * human-initiated dose (web "Run N s"): like the ON button it bypasses the min-off cooldown and
+ * is tagged PUMP_SRC_MANUAL, so pressing it twice in a row is not refused. The engine passes
+ * manual=false so an automatic pulse still honours the cooldown and cannot rapid-cycle the motor.
+ * The hard max-runtime watchdog, the dry-run gate and the OTA inhibit apply either way. */
+esp_err_t pp_pump_run_for(uint16_t run_s, bool manual);
 
 /* Runtime config setters (caller persists via nvs_store). max_runtime clamped to
  * HARD_MAX_RUNTIME_CEILING_S; 0 means "use the compiled ceiling". */
 void     pp_pump_set_max_runtime_s(uint16_t s);
 uint16_t pp_pump_get_max_runtime_s(void);
 void     pp_pump_set_min_off_time_s(uint16_t s);
+
+/* Seconds the current run has been going (0 if OFF) — for the live timer on the panel. */
+uint16_t pp_pump_elapsed_s(void);
 
 /* Seconds remaining on the current timed run / max-runtime (0 if OFF). */
 uint16_t pp_pump_remaining_s(void);
