@@ -338,6 +338,21 @@ static esp_err_t h_pump(httpd_req_t *req)
     if (len <= 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty body");
     body[len] = '\0';
 
+    /* {"for":N} runs for N seconds and stops itself. Not sugar for on-then-off: it goes
+     * through pp_pump_run_for(), so the stop is armed on the DEVICE and still happens if the
+     * browser closes, the Wi-Fi drops or the page never sends the off. */
+    const int secs = json_int(body, "for", 0);
+    if (secs > 0) {
+        esp_err_t e = pp_pump_run_for((uint16_t)secs);
+        if (e != ESP_OK) {
+            httpd_resp_set_status(req, "409 Conflict");
+            return httpd_resp_sendstr(req, esp_err_to_name(e));
+        }
+        char msg[48];
+        snprintf(msg, sizeof(msg), "running for %ds", secs);
+        return httpd_resp_sendstr(req, msg);
+    }
+
     /* Small enough that a JSON parser would cost more than it explains. */
     const bool on = strstr(body, "true") != NULL || strstr(body, ":1") != NULL;
     esp_err_t err = pp_pump_set(on);

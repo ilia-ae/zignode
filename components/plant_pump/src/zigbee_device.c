@@ -83,6 +83,12 @@ static void zcl_str(char *dst, size_t cap, const char *s, const char *builtin)
 #define HA_ON_OFF_OUTPUT_DEVICE_ID  ESP_ZB_HA_ON_OFF_OUTPUT_DEVICE_ID
 #define HUMIDITY_SENSOR_DEVICE_ID   0x0307            /* generic sensor device id (Z2M binds by cluster) */
 
+/* Soil Moisture Measurement. esp-zigbee-lib models Relative Humidity but not this one, so we
+ * declare it ourselves — as a CLIENT, because we do not measure soil, we LISTEN to something
+ * that does. EFEKTA and most DIY soil sensors report on it. */
+#define PP_ZCL_CLUSTER_ID_SOIL_MOISTURE  0x0408
+#define PP_ZCL_ATTR_SOIL_MEASURED_VALUE  0x0000
+
 #ifndef ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT
 #define ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT 0x0405
 #endif
@@ -374,6 +380,20 @@ static esp_zb_cluster_list_t *create_soil_ep(void)
         .max_value = 10000,
     };
     esp_zb_cluster_list_add_humidity_meas_cluster(cl, esp_zb_humidity_meas_cluster_create(&hum_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    /* Soil Moisture 0x0408 as a CLIENT. This is what makes the pump autonomous: a coordinator
+     * can bind a battery soil sensor straight to this endpoint, and its reports then arrive
+     * here directly — the plant gets watered on real moisture with Home Assistant switched
+     * off, instead of depending on HA to relay readings into 0xFC00.
+     *
+     * A client cluster has no attributes of its own; declaring it is what makes the endpoint
+     * a legal bind target and what makes the stack deliver the reports to us. */
+    uint16_t soil_dummy = 0;
+    esp_zb_attribute_list_t *soil = esp_zb_zcl_attr_list_create(PP_ZCL_CLUSTER_ID_SOIL_MOISTURE);
+    esp_zb_custom_cluster_add_custom_attr(soil, PP_ZCL_ATTR_SOIL_MEASURED_VALUE,
+                                          ESP_ZB_ZCL_ATTR_TYPE_U16,
+                                          ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &soil_dummy);
+    esp_zb_cluster_list_add_custom_cluster(cl, soil, ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE);
     return cl;
 }
 
@@ -959,6 +979,26 @@ static esp_err_t on_ota_value(const esp_zb_zcl_ota_upgrade_value_message_t *msg)
 #endif /* CONFIG_PLANT_PUMP_ENABLE_OTA */
 
 
+/* A bound sensor reporting soil moisture straight to us. No source filtering beyond the
+ * cluster: a device only reports here because someone deliberately bound it, and that binding
+ * IS the filter. Values arrive in centi-percent, same convention as humidity. */
+static esp_err_t on_report_attr(const esp_zb_zcl_report_attr_message_t *msg)
+{
+    if (!msg || msg->status != ESP_ZB_ZCL_STATUS_SUCCESS) return ESP_OK;
+    if (msg->cluster != PP_ZCL_CLUSTER_ID_SOIL_MOISTURE) return ESP_OK;
+    if (msg->attribute.id != PP_ZCL_ATTR_SOIL_MEASURED_VALUE) return ESP_OK;
+    if (!msg->attribute.data.value) return ESP_OK;
+
+    const uint16_t centi = *(uint16_t *)msg->attribute.data.value;
+    int pct = (int)(centi / 100u);
+    if (pct > 100) pct = 100;
+
+    ESP_LOGI(TAG, "bound soil sensor 0x%04x/%u: %d%%",
+             msg->src_address.u.short_addr, msg->src_endpoint, pct);
+    pp_we_publish_moisture(PP_MSRC_ZB_BOUND, pct);
+    return ESP_OK;
+}
+
 /* The only read we ever issue is the coordinator's clock, so anything else here is someone
  * else's answer and is ignored rather than guessed at. */
 static esp_err_t on_read_attr_resp(const esp_zb_zcl_cmd_read_attr_resp_message_t *msg)
@@ -982,6 +1022,8 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
         return on_set_attr((const esp_zb_zcl_set_attr_value_message_t *)message);
     case ESP_ZB_CORE_CMD_READ_ATTR_RESP_CB_ID:
         return on_read_attr_resp((const esp_zb_zcl_cmd_read_attr_resp_message_t *)message);
+    case ESP_ZB_CORE_REPORT_ATTR_CB_ID:
+        return on_report_attr((const esp_zb_zcl_report_attr_message_t *)message);
 #if CONFIG_PLANT_PUMP_ENABLE_OTA
     case ESP_ZB_CORE_OTA_UPGRADE_VALUE_CB_ID:
         return on_ota_value((const esp_zb_zcl_ota_upgrade_value_message_t *)message);

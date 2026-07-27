@@ -85,7 +85,12 @@ static const char PAGE[] =
 "<div class=lbl>Pump</div><div class=val id=pumpval>—</div>"
 "<div class=why id=pumpwhy></div>"
 "<div class=btns><button class=on onclick=\"post('/api/pump',{on:1})\">Turn ON</button>"
-"<button class=off onclick=\"post('/api/pump',{on:0})\">Turn OFF</button></div></div>"
+"<button onclick=\"post('/api/pump',{'for':+dose.value||5})\">Run <span id=dl>5</span> s</button>"
+"<button class=off onclick=\"post('/api/pump',{on:0})\">Turn OFF</button></div>"
+"<div class=row style='margin-top:.6rem;align-items:center'>"
+"<label style='margin:0;flex:0 0 auto'>Timed dose, s</label>"
+"<input id=dose type=number min=1 max=3600 value=5 style='width:5.5rem' "
+"oninput=\"dl.textContent=this.value||5\"></div></div>"
 
 "<section><h2>Watering engine</h2><table id=st></table>"
 "<div class=row style=margin-top:.7rem>"
