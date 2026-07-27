@@ -105,6 +105,19 @@ menu "Plant Pump"
         depends on PLANT_PUMP_ENABLE_WIFI
         default ""
 
+    config PLANT_PUMP_WEB_PASSWORD
+        string "Password for the web UI's pump and OTA endpoints (empty = no auth)"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        default ""
+        help
+            When set, POST /api/pump and POST /api/ota require HTTP Basic auth with this
+            password (any username). Reading the status page never asks for it.
+
+            Empty means anyone who can reach the device during a maintenance window can flash
+            it. On a home LAN, behind a window that closes itself after minutes, that may be
+            an acceptable trade — but it is a decision, so the firmware logs which one is in
+            force at startup instead of leaving it implicit. Set it if the network has guests.
+
     config PLANT_PUMP_WIFI_WINDOW_MAX_MIN
         int "Longest maintenance window (minutes)"
         depends on PLANT_PUMP_ENABLE_WIFI

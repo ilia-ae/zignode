@@ -24,6 +24,8 @@ static const char *TAG = "wifi";
 #include "nvs.h"
 
 #include "pump_control.h"
+#include "web_ui.h"
+#include "zigbee_device.h"   /* pp_zigbee_is_joined() */
 
 #define NVS_NS          "plantpump"
 #define NVS_KEY_SSID    "wifi_ssid"
@@ -93,16 +95,23 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     s_ip4   = e->ip_info.ip.addr;
     s_tries = 0;
     s_state = PP_WIFI_CONNECTED;
-    ESP_LOGW(TAG, "window open: " IPSTR " for %u more minute(s)",
+
+    /* The window is only worth opening if something answers on the other end. */
+    esp_err_t err = pp_web_start();
+    if (err != ESP_OK) ESP_LOGE(TAG, "web server failed to start: %s", esp_err_to_name(err));
+
+    ESP_LOGW(TAG, "window open: http://" IPSTR "/ for %u more minute(s)",
              IP2STR(&e->ip_info.ip), (unsigned)pp_wifi_remaining_min());
 }
 
+#if !CONFIG_PLANT_PUMP_WIFI_ALWAYS_ON
 static void close_cb(void *arg)
 {
     (void)arg;
     ESP_LOGW(TAG, "maintenance window expired");
     pp_wifi_close();
 }
+#endif
 
 /* ---- lifecycle -------------------------------------------------------------------------- */
 
@@ -140,12 +149,49 @@ static esp_err_t stack_up_once(void)
     return ESP_OK;
 }
 
+#if CONFIG_PLANT_PUMP_WIFI_ALWAYS_ON
+/* Bring Wi-Fi up only once Zigbee is actually on a network.
+ *
+ * Measured, not guessed: starting the station while the stack is still steering starves the
+ * 802.15.4 scan and the join NEVER completes — "steering failed (ESP_FAIL)" forever, while
+ * Wi-Fi associates happily 2 s in. Same failure the field reports in esp-zigbee-sdk#415.
+ * Joining first costs a few seconds once; getting it wrong costs the Zigbee network entirely.
+ *
+ * The fallback matters as much: if there is no Zigbee network to join (coordinator down, not
+ * paired yet), waiting forever would leave the device unreachable by BOTH radios. After
+ * JOIN_GRACE_S we bring Wi-Fi up anyway, so the web UI is always a way back in. */
+#define JOIN_GRACE_S    120
+#define JOIN_POLL_US    (2 * 1000000ULL)
+
+static esp_timer_handle_t s_join_waiter;
+static int64_t            s_wait_started_us;
+
+static void wait_join_cb(void *arg)
+{
+    (void)arg;
+    const bool joined  = pp_zigbee_is_joined();
+    const int64_t waited = esp_timer_get_time() - s_wait_started_us;
+
+    if (!joined && waited < (int64_t)JOIN_GRACE_S * 1000000) return;   /* keep waiting */
+
+    esp_timer_stop(s_join_waiter);
+    if (joined) ESP_LOGW(TAG, "Zigbee joined after %llds — bringing Wi-Fi up permanently",
+                         (long long)(waited / 1000000));
+    else        ESP_LOGE(TAG, "no Zigbee network after %ds — bringing Wi-Fi up anyway so the "
+                              "device stays reachable", JOIN_GRACE_S);
+    pp_wifi_open(0xFFFF);
+}
+#endif
+
 esp_err_t pp_wifi_init(void)
 {
 #if CONFIG_PLANT_PUMP_WIFI_ALWAYS_ON
-    ESP_LOGW(TAG, "ALWAYS_ON is configured — Zigbee routing will be less reliable "
-                  "(Espressif grades STA + Router as unstable)");
-    return pp_wifi_open(0xFFFF);
+    ESP_LOGW(TAG, "ALWAYS_ON: Wi-Fi will stay up once Zigbee has joined. Expect Zigbee to be "
+                  "less reliable than radio-alone — run as an End Device, not a Router.");
+    const esp_timer_create_args_t a = { .callback = wait_join_cb, .name = "wifi_join_wait" };
+    ESP_RETURN_ON_ERROR(esp_timer_create(&a, &s_join_waiter), TAG, "join waiter");
+    s_wait_started_us = esp_timer_get_time();
+    return esp_timer_start_periodic(s_join_waiter, JOIN_POLL_US);
 #else
     ESP_LOGI(TAG, "ready; radio stays down until the maintenance window is opened");
     return ESP_OK;
@@ -187,10 +233,10 @@ esp_err_t pp_wifi_open(uint16_t minutes)
         esp_wifi_connect();
     }
 
+#if !CONFIG_PLANT_PUMP_WIFI_ALWAYS_ON
     const uint16_t cap = CONFIG_PLANT_PUMP_WIFI_WINDOW_MAX_MIN;
     const uint16_t win = (minutes > cap) ? cap : minutes;
 
-#if !CONFIG_PLANT_PUMP_WIFI_ALWAYS_ON
     if (!s_close_timer) {
         const esp_timer_create_args_t a = { .callback = close_cb, .name = "wifi_window" };
         ESP_RETURN_ON_ERROR(esp_timer_create(&a, &s_close_timer), TAG, "window timer");
@@ -216,6 +262,8 @@ void pp_wifi_close(void)
     /* Keep the state if it explains WHY we are closing (refused / failed), so the diagnostic
      * attribute still says something useful after the radio is down. */
     if (s_state == PP_WIFI_CONNECTING || s_state == PP_WIFI_CONNECTED) s_state = PP_WIFI_OFF;
+
+    pp_web_stop();               /* nothing should be listening once the radio is down */
 
     if (s_running) {
         esp_wifi_disconnect();

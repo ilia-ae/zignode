@@ -17,7 +17,29 @@
 # web UI, but the headroom is no longer generous — measure again after adding to it.
 CONFIG_PLANT_PUMP_ENABLE_WIFI=y
 
+# ---- Permanent Wi-Fi, paid for by giving up the Router role ----
+# Wi-Fi stays up so the web UI is always reachable. That is only defensible together with the
+# End Device role below: Espressif's coexistence matrix grades Wi-Fi STA connected with a
+# Zigbee ROUTER as unstable and with an End Device as stable, and the field agrees — see
+# espressif/esp-zigbee-sdk#415, where STA + Router produced ~80% ping loss. Measured here on
+# Router with the window open: commands still arrived, but reports back were largely lost
+# (5 reports against 18 failures in ten minutes) and ping averaged 335 ms.
+#
+# What we give up: this device no longer relays for other Zigbee devices and needs a parent
+# in range. For a leaf device that only has to answer "turn the pump off", that is the cheaper
+# side of the trade.
+CONFIG_PLANT_PUMP_WIFI_ALWAYS_ON=y
+CONFIG_ZB_ZED=y
+
 # Credentials deliberately absent. Set them with `idf.py menuconfig` (Plant Pump -> Wi-Fi),
 # which writes them to sdkconfig — that file is gitignored, this one is committed. The
 # firmware also prefers NVS keys 'wifi_ssid'/'wifi_pass' over whatever is compiled in, so
 # they can be changed later without reflashing.
+
+# ---- Parent poll rate: seconds, not a minute ----
+# Measured as an End Device with Wi-Fi up: three commands sent 6 s apart arrived as a burst
+# 130 ms apart, i.e. the parent had buffered them and released them on a poll. For a pump,
+# the poll interval is therefore an upper bound on how long "turn off" can sit waiting — a
+# minute is far too long for something moving water. Five seconds costs twelve small frames
+# a minute on a mains-powered device.
+CONFIG_PLANT_PUMP_ZED_POLL_MS=5000
