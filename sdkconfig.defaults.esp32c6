@@ -49,3 +49,14 @@ CONFIG_PLANT_PUMP_ZED_POLL_MS=5000
 # device with only the Zigbee clock. On a home LAN the router is the best NTP source anyway:
 # it answers instantly and works with no internet access at all.
 CONFIG_LWIP_DHCP_GET_NTP_SRV=y
+
+# ---- Socket budget ----
+# The web panel, SNTP and the self-ping all want sockets, and a browser opens several at once.
+# The stock 10 is not enough to hand 7 to the HTTP server AND still resolve NTP: httpd_start()
+# simply fails and the device looks dead to the tool you opened to diagnose it.
+CONFIG_LWIP_MAX_SOCKETS=16
+
+# ---- Run-time stats, for the CPU load figure on the panel ----
+# Cheap (a counter per task switch) and the only honest way to answer "is it busy or wedged".
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y

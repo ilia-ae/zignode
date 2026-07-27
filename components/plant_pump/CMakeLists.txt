@@ -33,6 +33,7 @@ idf_component_register(
         "src/wifi_window.c"
         "src/web_ui.c"
         "src/time_source.c"
+        "src/sys_health.c"
     # include/ is the component's PUBLIC API surface — deliberately just plant_pump.h for
     # now (an app needs nothing else to run the firmware; growing a public API later is
     # easy, shrinking one is a breaking change). Everything else is component-private.
@@ -45,5 +46,24 @@ idf_component_register(
     # source compiles to nothing on a build without CONFIG_PLANT_PUMP_ENABLE_WIFI (and the
     # option cannot even be selected on the H2, which has no SOC_WIFI_SUPPORTED).
     PRIV_REQUIRES esp_timer nvs_flash app_update esp_adc esp_driver_rmt
-                  esp_wifi esp_netif esp_event esp_coex esp_http_server mbedtls
+                  esp_wifi esp_netif esp_event esp_coex esp_http_server mbedtls esp_driver_tsens
 )
+
+# ---- The web page ships gzipped ----
+# 15 KB of HTML is roughly ten TCP segments on a radio shared with 802.15.4, and a stall in the
+# middle is what "the page only half loads" looks like. gzip takes it to about a quarter of
+# that, which fits in one or two. Compressed at BUILD time so the device spends no cycles and
+# no RAM on it, and so the source stays a normal .html file instead of escaped C literals.
+set(PP_WEB_SRC "${COMPONENT_DIR}/src/web/index.html")
+set(PP_WEB_GZ  "${CMAKE_CURRENT_BINARY_DIR}/index.html.gz")
+add_custom_command(
+    OUTPUT  "${PP_WEB_GZ}"
+    COMMAND ${PYTHON} -c
+            "import gzip,sys; open(sys.argv[2],'wb').write(gzip.compress(open(sys.argv[1],'rb').read(),9))"
+            "${PP_WEB_SRC}" "${PP_WEB_GZ}"
+    DEPENDS "${PP_WEB_SRC}"
+    COMMENT "Compressing the web panel"
+    VERBATIM)
+add_custom_target(pp_web_gz DEPENDS "${PP_WEB_GZ}")
+add_dependencies(${COMPONENT_LIB} pp_web_gz)
+target_add_binary_data(${COMPONENT_LIB} "${PP_WEB_GZ}" BINARY)

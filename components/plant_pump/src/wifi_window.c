@@ -404,8 +404,12 @@ uint16_t        pp_wifi_remaining_min(void) { return 0; }
 void pp_wifi_link_stats(uint32_t *a, uint32_t *b, uint32_t *c,
                         uint32_t *d, uint32_t *e, uint32_t *f)
 {
-    if (a) *a = 0; if (b) *b = 0; if (c) *c = 0;
-    if (d) *d = 0; if (e) *e = 0; if (f) *f = 0;
+    if (a) *a = 0;
+    if (b) *b = 0;
+    if (c) *c = 0;
+    if (d) *d = 0;
+    if (e) *e = 0;
+    if (f) *f = 0;
 }
 void pp_wifi_ping_stats(uint32_t *rtt_ms, uint32_t *sent, uint32_t *lost,
                         char *target, size_t target_len)

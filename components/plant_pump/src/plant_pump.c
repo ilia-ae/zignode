@@ -30,6 +30,7 @@
 #include "ota_guard.h"
 #include "wifi_window.h"
 #include "time_source.h"
+#include "sys_health.h"
 #include "pp_notify.h"
 #include "watering_program.h"
 #include "watering_engine.h"
@@ -212,6 +213,7 @@ esp_err_t plant_pump_start(void)
     /* 9b. Wall clock. Both providers are armed here: SNTP needs Wi-Fi (started below) and the
      *     Zigbee poll needs the stack (started above), so this sits between them. */
     TRY(pp_time_init(), "time");
+    TRY(pp_health_init(), "health");
 
     /* 10. Wi-Fi, if this board has any, AFTER Zigbee — the two share one radio, so the
      * Zigbee stack gets to establish itself first and coexistence is negotiated around it.

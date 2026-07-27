@@ -38,6 +38,7 @@ static const char *TAG = "web";
 #include "plant_pump.h"
 #include "time_source.h"
 #include "board.h"
+#include "sys_health.h"
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "zigbee_device.h"
@@ -73,7 +74,9 @@ esp_err_t pp_web_set_autostart(bool on)
     return err;
 }
 
-#include "web_page.h"      /* PAGE[] — markup is data, not logic */
+/* Embedded by CMake from src/web/index.html, gzipped at build time. */
+extern const uint8_t pp_page_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t pp_page_end[]   asm("_binary_index_html_gz_end");
 
 /* ---- auth ------------------------------------------------------------------------------- */
 
@@ -107,7 +110,12 @@ static esp_err_t deny(httpd_req_t *req)
 static esp_err_t h_root(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    /* The page only changes when the firmware does, so let a reload skip it entirely — one
+     * fewer transfer competing with Zigbee every time someone opens the tab. */
+    httpd_resp_set_hdr(req, "Cache-Control", "max-age=600");
+    return httpd_resp_send(req, (const char *)pp_page_start,
+                           (ssize_t)(pp_page_end - pp_page_start));
 }
 
 static esp_err_t h_status(httpd_req_t *req)
@@ -144,13 +152,19 @@ static esp_err_t h_status(httpd_req_t *req)
 
     const uint32_t run_s = pp_pump_total_run_s();
 
-    char buf[1700];
+    int16_t tdc = 0; const bool have_t = pp_health_temp_dc(&tdc);
+    uint32_t hp_total = 0, hp_free = 0, hp_min = 0, hp_big = 0;
+    pp_health_heap(&hp_total, &hp_free, &hp_min, &hp_big);
+
+    char buf[2048];
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
         "\"moisture\":%d,\"moisture_age\":%u,\"moisture_src\":%d,"
         "\"today_s\":%u,\"runs\":%u,\"serial\":%lu,\"flags\":%u,"
         "\"total_run_s\":%lu,\"energy_wh\":%lu,\"uptime\":%lu,"
-        "\"heap\":%lu,\"heap_min\":%lu,\"reset_reason\":%d,\"events\":%u,"
+        "\"heap\":%lu,\"heap_min\":%lu,\"heap_total\":%lu,\"heap_largest\":%lu,"
+        "\"cpu_pct\":%u,\"temp_dc\":%d,\"have_temp\":%d,"
+        "\"reset_reason\":%d,\"events\":%u,"
         "\"zb_joined\":%d,\"zb_role\":\"%s\",\"zb_pan\":%u,\"zb_short\":%u,"
         "\"zb_channel\":%u,\"zb_poll_ms\":%lu,\"zb_ota_mfr\":%u,\"zb_ota_type\":%u,"
         "\"zb_ota_ver\":%lu,"
@@ -170,7 +184,9 @@ static esp_err_t h_status(httpd_req_t *req)
         (unsigned long)run_s,
         (unsigned long)(((uint64_t)run_s * CONFIG_PLANT_PUMP_POWER_MW) / 3600000ULL),
         (unsigned long)(esp_timer_get_time() / 1000000),
-        (unsigned long)esp_get_free_heap_size(), (unsigned long)esp_get_minimum_free_heap_size(),
+        (unsigned long)hp_free, (unsigned long)hp_min,
+        (unsigned long)hp_total, (unsigned long)hp_big,
+        (unsigned)pp_health_cpu_pct(), (int)tdc, have_t ? 1 : 0,
         (int)esp_reset_reason(), (unsigned)pp_event_log_count(),
         pp_zigbee_is_joined() ? 1 : 0,
 #if defined(CONFIG_ZB_ZED)
@@ -197,6 +213,13 @@ static esp_err_t h_status(httpd_req_t *req)
         (unsigned long)(pp_time_age_s() == UINT32_MAX ? 0 : pp_time_age_s()), localbuf,
         (long)utcoff, (unsigned long)zbsync, (unsigned long)ntsync, (long)toff);
 
+    /* snprintf returns what it WOULD have written. Sending that length would read past the
+     * buffer, so clamp — a truncated status is a bug to notice, not a memory read to ship. */
+    if (n < 0) return ESP_FAIL;
+    if (n >= (int)sizeof(buf)) {
+        ESP_LOGE(TAG, "status JSON truncated (%d >= %u) — enlarge the buffer", n, (unsigned)sizeof(buf));
+        n = (int)sizeof(buf) - 1;
+    }
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, buf, n);
 }
@@ -485,7 +508,12 @@ esp_err_t pp_web_start(void)
     if (s_httpd) return ESP_OK;
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.lru_purge_enable = true;
+    cfg.lru_purge_enable  = true;
+    /* A browser opens several connections at once and the page polls; the stock 7 sockets run
+     * out and the device looks dead to the very tool you opened to find out why. The page no
+     * longer polls on a fixed interval either — see web_page.h. */
+    cfg.max_open_sockets  = 7;    /* must leave lwip room for SNTP, ping and the listener */
+    cfg.linger_timeout    = 2;
     cfg.max_uri_handlers = 14;
     cfg.stack_size       = 6144;           /* the OTA handler does flash work */
     cfg.recv_wait_timeout = 15;            /* a 1 MB upload over a shared radio is not instant */

@@ -152,7 +152,7 @@ menu "Plant Pump"
         depends on PLANT_PUMP_ENABLE_WIFI
         default ""
         help
-            An IPv4 address, e.g. 10.0.1.1. Left empty the device pings whatever gateway DHCP
+            An IPv4 address, e.g. 192.168.1.1. Left empty the device pings whatever gateway DHCP
             gave it, which needs no configuration and is the one host that must be reachable
             for anything else to work.
 
