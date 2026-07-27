@@ -79,6 +79,16 @@ menu "Plant Pump"
             twelve polls a minute, which makes join and delivery problems observable instead
             of something you wait a minute to see.
 
+    config PLANT_PUMP_POWER_MW
+        int "Rated power of the pump, in milliwatts (0 = unknown)"
+        range 0 500000
+        default 0
+        help
+            Used only to turn lifetime pump-seconds into energy. There is no current sensor on
+            these boards, so this is an estimate from a nameplate figure, not a measurement —
+            and the firmware says so by reporting the runtime alongside it. A typical 5 V
+            aquarium/dosing pump is 1000-3000 mW. Leave 0 and only the runtime is reported.
+
     config PLANT_PUMP_ENABLE_WIFI
         bool "Enable the Wi-Fi maintenance window (ESP32-C6 only)"
         depends on SOC_WIFI_SUPPORTED

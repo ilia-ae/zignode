@@ -105,6 +105,13 @@
 #define ATTR_WEB_NOW          0x0055  /* u8, RW: 1 = start the server now, 0 = stop it now  */
 #define ATTR_WEB_AUTOSTART    0x0056  /* u8, RW: start with Wi-Fi (persisted, default 1)    */
 
+/* Link + duty monitoring, so Home Assistant can graph and alert on them rather than only
+ * showing them on a page you have to open. */
+#define ATTR_PING_MS          0x0057  /* u16, RO: last round trip to the ping target; 0 = no reply */
+#define ATTR_PING_LOSS_PCT    0x0058  /* u8,  RO: packet loss since the link came up, percent      */
+#define ATTR_TOTAL_RUN_S      0x0059  /* u32, RO: lifetime pump-seconds (persisted)                */
+#define ATTR_ENERGY_WH        0x005A  /* u32, RO: runtime x rated power — an ESTIMATE, no sensor   */
+
 /* Mirror the engine's live state into the read-only 0xFC00 diagnostics attributes. */
 void pp_zigbee_report_engine(void);
 

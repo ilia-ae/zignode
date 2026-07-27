@@ -110,6 +110,10 @@ const ATTRS = [
     {prop: 'wifi_window_left',  id: 0x0053, type: T.U16, access: 'STATE_GET', cat: 'diagnostic', unit: 'min', desc: 'Minutes before the window closes itself'},
     {prop: 'web_panel',         id: 0x0055, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 1, desc: 'Start (1) or stop (0) the web panel RIGHT NOW. Transient — what happens after a reconnect is web_autostart'},
     {prop: 'web_autostart',     id: 0x0056, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 1, desc: 'Whether the web panel comes up on its own when Wi-Fi connects. Persisted, on by default'},
+    {prop: 'ping_ms',           id: 0x0057, type: T.U16, access: 'STATE_GET', cat: 'diagnostic', unit: 'ms', desc: 'Round trip from the DEVICE to its ping target (the gateway by default); 0 = no reply. Measured on the device because a ping from elsewhere only proves the path from where you are standing'},
+    {prop: 'ping_loss_pct',     id: 0x0058, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', unit: '%', desc: 'Packet loss since the Wi-Fi link came up — the number that shows what sharing one radio with Zigbee costs'},
+    {prop: 'total_run_s',       id: 0x0059, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', unit: 's', desc: 'Lifetime pump-seconds, persisted across reboots'},
+    {prop: 'energy_wh',         id: 0x005A, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', unit: 'Wh', desc: 'Runtime x the pump\'s rated power (CONFIG_PLANT_PUMP_POWER_MW). An ESTIMATE — there is no current sensor on the board, so 0 means the rating was left unset'},
     {prop: 'zed_poll_s',        id: 0x0054, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 1, max: 3600, desc: 'End Device role only: how often the device polls its parent. Does NOT delay commands (the receiver stays on) — it is how buffered messages are collected. Not persisted: a reboot returns to the built-in value. Ignored on a Router build'},
 ];
 

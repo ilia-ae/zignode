@@ -16,6 +16,7 @@
 #include "board_pins.h"
 #include "app_config.h"
 #include "pp_internal.h"
+#include "nvs.h"
 
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -42,6 +43,7 @@ static uint16_t    s_run_limit_s   = 0;   /* effective hard cap for the current 
 static pump_state_cb_t s_cb        = NULL;
 static pump_src_t  s_src           = PUMP_SRC_NONE;  /* who owns the current run */
 static uint32_t    s_run_seq       = 0;              /* ++ on every OFF->ON      */
+static uint32_t    s_total_run_s   = 0;              /* lifetime, persisted      */
 
 #define LOCK()   xSemaphoreTakeRecursive(s_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGiveRecursive(s_lock)
@@ -145,7 +147,22 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
     } else {
         esp_timer_stop(s_maxrun_timer);
         drive_pins(false);
-        if (s_on) s_off_since_us = now;
+        if (s_on) {
+            s_off_since_us = now;
+            /* Lifetime pump-seconds. Written on every OFF rather than periodically: a pump
+             * cycles a handful of times a day, so the NVS wear is nothing, and a counter that
+             * loses the last run on a power cut is a counter nobody trusts. */
+            const uint32_t ran = (uint32_t)((now - s_on_since_us) / 1000000LL);
+            if (ran > 0 && ran < 86400u) {           /* ignore a nonsense clock */
+                s_total_run_s += ran;
+                nvs_handle_t h;
+                if (nvs_open("plantpump", NVS_READWRITE, &h) == ESP_OK) {
+                    nvs_set_u32(h, "run_total", s_total_run_s);
+                    nvs_commit(h);
+                    nvs_close(h);
+                }
+            }
+        }
         s_on = false;
         s_src = PUMP_SRC_NONE;
         s_run_limit_s = 0;
@@ -179,6 +196,13 @@ static void maxrun_cb(void *arg)
 
 esp_err_t pp_pump_control_init(void)
 {
+    {   /* lifetime counter survives reboots; absent on a fresh device */
+        nvs_handle_t h;
+        if (nvs_open("plantpump", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_u32(h, "run_total", &s_total_run_s) != ESP_OK) s_total_run_s = 0;
+            nvs_close(h);
+        }
+    }
     if (s_lock) return ESP_OK;   /* idempotent */
 
     /* NOTE: the real boot-safe guarantee is the external pull-up on G2 and pull-down
@@ -314,6 +338,12 @@ uint16_t pp_pump_remaining_s(void)
     }
     UNLOCK();
     return rem;
+}
+
+uint32_t pp_pump_total_run_s(void)
+{
+    LOCK(); uint32_t v = s_total_run_s; UNLOCK();
+    return v;
 }
 
 uint8_t pp_pump_status_flags(void)

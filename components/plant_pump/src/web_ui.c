@@ -129,7 +129,8 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"zb_channel\":%u,\"zb_poll_ms\":%lu,"
         "\"wifi_state\":%d,\"wifi_ssid\":\"%s\",\"wifi_rssi\":%d,\"wifi_channel\":%u,"
         "\"ip\":\"%u.%u.%u.%u\","
-        "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu}",
+        "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
+        "\"total_run_s\":%lu,\"energy_wh\":%lu}",
         plant_pump_version(), pp_pump_is_on() ? 1 : 0, pp_we_is_enabled() ? 1 : 0,
         (int)pp_we_state(), (int)pp_we_last_veto(), moist, (unsigned)age,
         (unsigned)pp_we_today_run_s(), (unsigned)pp_we_today_runs(),
@@ -147,7 +148,9 @@ static esp_err_t h_status(httpd_req_t *req)
         assoc ? ap.primary : 0,
         (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
         (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF),
-        ptarget, (unsigned long)prtt, (unsigned long)psent, (unsigned long)plost);
+        ptarget, (unsigned long)prtt, (unsigned long)psent, (unsigned long)plost,
+        (unsigned long)pp_pump_total_run_s(),
+        (unsigned long)(((uint64_t)pp_pump_total_run_s() * CONFIG_PLANT_PUMP_POWER_MW) / 3600000ULL));
 
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, buf, n);

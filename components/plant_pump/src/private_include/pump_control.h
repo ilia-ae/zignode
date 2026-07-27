@@ -75,6 +75,11 @@ void     pp_pump_set_min_off_time_s(uint16_t s);
 /* Seconds remaining on the current timed run / max-runtime (0 if OFF). */
 uint16_t pp_pump_remaining_s(void);
 
+/* Lifetime pump-seconds, persisted across reboots. Multiplied by the pump's rated power
+ * (CONFIG_PLANT_PUMP_POWER_MW) this is the only honest energy figure the device can give:
+ * there is no current sensor on the board, so anything else would be invention. */
+uint32_t pp_pump_total_run_s(void);
+
 /* Current status-flag bitmask. */
 uint8_t  pp_pump_status_flags(void);
 

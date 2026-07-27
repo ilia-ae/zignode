@@ -243,6 +243,10 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ZED_POLL_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u8 = pp_web_running()   ? 1 : 0;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WEB_NOW,       ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
     u8 = pp_web_autostart() ? 1 : 0;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WEB_AUTOSTART, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PING_MS,       ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+    u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PING_LOSS_PCT, ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TOTAL_RUN_S,   ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENERGY_WH,     ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
 
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
@@ -543,6 +547,21 @@ void pp_zigbee_report_engine(void)
     u32 = pp_wifi_ip4();             esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WIFI_IP4,      &u32, false);
     u16 = pp_wifi_remaining_min();   esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WIFI_LEFT_MIN, &u16, false);
     u8  = pp_web_running() ? 1 : 0;  esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WEB_NOW,      &u8,  false);
+
+    uint32_t prtt = 0, psent = 0, plost = 0;
+    pp_wifi_ping_stats(&prtt, &psent, &plost, NULL, 0);
+    u16 = (uint16_t)(prtt > 65535 ? 65535 : prtt);
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_PING_MS, &u16, false);
+    u8 = psent ? (uint8_t)((plost * 100u) / psent) : 0;
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_PING_LOSS_PCT, &u8, false);
+
+    const uint32_t run_s = pp_pump_total_run_s();
+    u32 = run_s;
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_TOTAL_RUN_S, &u32, false);
+    /* Wh = seconds x milliwatts / 3.6e6. Integer maths on purpose: a fractional watt-hour
+     * from a nameplate estimate would be false precision. */
+    u32 = (uint32_t)(((uint64_t)run_s * CONFIG_PLANT_PUMP_POWER_MW) / 3600000ULL);
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_ENERGY_WH, &u32, false);
     esp_zb_lock_release();
 }
 

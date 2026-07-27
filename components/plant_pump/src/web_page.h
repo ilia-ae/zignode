@@ -153,6 +153,7 @@ static const char PAGE[] =
 "+r('Soil moisture',s.moisture<0?'<span class=warn>no fresh reading</span>':"
 "s.moisture+' % <span class=chip>'+s.moisture_age+' min old</span>')"
 "+r('Used today',s.today_s+' s in '+s.runs+' run'+(s.runs==1?'':'s'))"
+"+r('Lifetime',fmt(s.total_run_s)+' pumping'+(s.energy_wh?' · ~'+s.energy_wh+' Wh':''))"
 "+r('Program serial',s.serial)+r('Status flags',s.flags);"
 "const loss=s.ping_sent?Math.round(100*s.ping_lost/s.ping_sent):0;"
 "rf.innerHTML=r('Zigbee',s.zb_joined?'<span class=\"chip a\">joined</span> '+s.zb_role"
