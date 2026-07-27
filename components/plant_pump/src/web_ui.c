@@ -158,7 +158,7 @@ static esp_err_t h_status(httpd_req_t *req)
     uint32_t hp_total = 0, hp_free = 0, hp_min = 0, hp_big = 0;
     pp_health_heap(&hp_total, &hp_free, &hp_min, &hp_big);
 
-    char buf[2432];
+    char buf[2560];
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
         "\"moisture\":%d,\"moisture_age\":%u,\"moisture_src\":%d,"
@@ -177,7 +177,7 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"zb_coord_replies\":%lu,\"zb_coord_age\":%lu,"
         "\"wifi_state\":%d,\"wifi_ssid\":\"%s\",\"wifi_rssi\":%d,\"wifi_channel\":%u,"
         "\"wifi_bssid\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"wifi_phy\":\"%s\","
-        "\"ip\":\"%u.%u.%u.%u\",\"gw\":\"" IPSTR "\",\"mask\":\"" IPSTR "\","
+        "\"ip\":\"%u.%u.%u.%u\",\"gw\":\"" IPSTR "\",\"mask\":\"" IPSTR "\",\"mdns\":\"%s\","
         "\"wifi_up_s\":%lu,\"wifi_connects\":%lu,\"wifi_drops\":%lu,\"window_left\":%u,"
         "\"antenna_ext\":%d,\"web_autostart\":%d,"
         "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_min\":%lu,\"ping_max\":%lu,"
@@ -215,7 +215,7 @@ static esp_err_t h_status(httpd_req_t *req)
         assoc ? (ap.phy_11ax ? "11ax" : ap.phy_11n ? "11n" : ap.phy_11g ? "11g" : "11b") : "-",
         (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
         (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF),
-        IP2STR(&ipi.gw), IP2STR(&ipi.netmask),
+        IP2STR(&ipi.gw), IP2STR(&ipi.netmask), CONFIG_PLANT_PUMP_MDNS_HOST,
         (unsigned long)upl, (unsigned long)conns, (unsigned long)drops,
         (unsigned)pp_wifi_remaining_min(),
         pp_board_antenna_external() ? 1 : 0, pp_web_autostart() ? 1 : 0,

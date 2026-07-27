@@ -177,12 +177,14 @@ static inline uint32_t poll_interval_ms(void)
 
 static bool s_stack_started = false;
 
-/* Coordinator round-trip, measured on the periodic ZCL Time read. s_coord_req_us is when the
- * outstanding read went out (0 = none pending); the reply timestamps it and marks that the
- * coordinator just spoke to us. Occasional overlap (a reply landing after a newer request) only
- * shortens a single sample and is harmless at the minute-scale poll. */
-static volatile int64_t  s_coord_req_us;
-static volatile int64_t  s_coord_resp_us;
+/* Coordinator round-trip, measured on the periodic ZCL Time read. Timestamps are ms-since-boot
+ * kept in uint32_t ON PURPOSE: they are written by the Zigbee/timer task and read from the HTTP
+ * task, and a 32-bit load/store is atomic on this core while a 64-bit one would tear. All
+ * arithmetic is unsigned so the ~49-day ms wrap is harmless. s_coord_req_ms is the outstanding
+ * read (0 = none pending); the reply timestamps it and marks that the coordinator just spoke to
+ * us. Occasional overlap (a reply landing after a newer request) only shortens one sample. */
+static volatile uint32_t s_coord_req_ms;
+static volatile uint32_t s_coord_resp_ms;
 static volatile uint16_t s_coord_rtt_last;
 static volatile uint16_t s_coord_rtt_min = 0xFFFF;
 static volatile uint16_t s_coord_rtt_max;
@@ -1023,19 +1025,19 @@ static esp_err_t on_read_attr_resp(const esp_zb_zcl_cmd_read_attr_resp_message_t
 
     /* This is the coordinator answering our Time read: time the round-trip and note that the
      * coordinator just talked to us — the device-side "Home Assistant still sees me" signal. */
-    int64_t nowu = esp_timer_get_time();
-    if (s_coord_req_us) {
-        int64_t d = (nowu - s_coord_req_us) / 1000;        /* ms */
-        if (d >= 0 && d <= 60000) {
+    uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if (s_coord_req_ms) {
+        uint32_t d = now_ms - s_coord_req_ms;              /* unsigned: wrap-safe */
+        if (d <= 60000) {
             s_coord_rtt_last = (uint16_t)d;
             if (d < s_coord_rtt_min) s_coord_rtt_min = (uint16_t)d;
             if (d > s_coord_rtt_max) s_coord_rtt_max = (uint16_t)d;
-            s_coord_rtt_sum += (uint32_t)d;
+            s_coord_rtt_sum += d;
             s_coord_replies++;
         }
-        s_coord_req_us = 0;
+        s_coord_req_ms = 0;
     }
-    s_coord_resp_us = nowu;
+    s_coord_resp_ms = now_ms;
 
     for (const esp_zb_zcl_read_attr_resp_variable_t *v = msg->variables; v; v = v->next) {
         if (v->status != ESP_ZB_ZCL_STATUS_SUCCESS) continue;
@@ -1271,8 +1273,8 @@ void pp_zigbee_linkinfo(pp_zb_link_t *o)
     o->rtt_max_ms   = s_coord_rtt_max;
     o->rtt_avg_ms   = s_coord_replies ? (uint16_t)(s_coord_rtt_sum / s_coord_replies) : 0;
     o->coord_replies    = s_coord_replies;
-    o->coord_last_age_s = s_coord_resp_us
-                        ? (uint32_t)((esp_timer_get_time() - s_coord_resp_us) / 1000000)
+    o->coord_last_age_s = s_coord_resp_ms
+                        ? ((uint32_t)(esp_timer_get_time() / 1000) - s_coord_resp_ms) / 1000
                         : UINT32_MAX;
 }
 
@@ -1295,7 +1297,7 @@ void pp_time_request_zigbee(void)
         .attr_number  = 1,
         .attr_field   = &attr,
     };
-    s_coord_req_us = esp_timer_get_time();     /* start the round-trip clock for this read */
+    s_coord_req_ms = (uint32_t)(esp_timer_get_time() / 1000);   /* start the round-trip clock */
     esp_zb_lock_acquire(portMAX_DELAY);
     esp_zb_zcl_read_attr_cmd_req(&req);
     esp_zb_lock_release();
