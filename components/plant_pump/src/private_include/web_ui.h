@@ -29,3 +29,10 @@
 esp_err_t pp_web_start(void);
 void      pp_web_stop(void);
 bool      pp_web_running(void);
+
+/* Whether the server comes up on its own when Wi-Fi connects. Persisted in NVS and ON by
+ * default — a panel you have to remember to switch on is a panel you cannot reach when you
+ * need it. Turning it off leaves Wi-Fi up (so the device is still pingable and can still be
+ * reached over Zigbee) but nothing listens on port 80 until you ask for it again. */
+bool      pp_web_autostart(void);
+esp_err_t pp_web_set_autostart(bool on);

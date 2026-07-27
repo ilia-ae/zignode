@@ -47,6 +47,7 @@
 #endif
 
 #include "wifi_window.h"    /* maintenance window; compiles to stubs without Wi-Fi */
+#include "web_ui.h"
 
 static const char *TAG = "zb";
 
@@ -240,6 +241,8 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u16 = 0;                          /* Router: polling does not apply */
 #endif
     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ZED_POLL_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u8 = pp_web_running()   ? 1 : 0;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WEB_NOW,       ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u8 = pp_web_autostart() ? 1 : 0;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WEB_AUTOSTART, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
 
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
@@ -539,6 +542,7 @@ void pp_zigbee_report_engine(void)
     u8  = (uint8_t)pp_wifi_state();  esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WIFI_STATE,    &u8,  false);
     u32 = pp_wifi_ip4();             esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WIFI_IP4,      &u32, false);
     u16 = pp_wifi_remaining_min();   esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WIFI_LEFT_MIN, &u16, false);
+    u8  = pp_web_running() ? 1 : 0;  esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WEB_NOW,      &u8,  false);
     esp_zb_lock_release();
 }
 
@@ -687,6 +691,15 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             }
             return r;
         }
+        case ATTR_WEB_NOW: {
+            const bool on = (*(uint8_t *)val) != 0;
+            esp_err_t r = on ? pp_web_start() : (pp_web_stop(), ESP_OK);
+            ESP_LOGW(TAG, "web panel %s now: %s", on ? "start" : "stop", esp_err_to_name(r));
+            return r;                            /* transient — autostart is the stored one */
+        }
+        case ATTR_WEB_AUTOSTART:
+            return pp_web_set_autostart((*(uint8_t *)val) != 0);
+
         case ATTR_ZED_POLL_S: {
 #if defined(CONFIG_ZB_ZED)
             uint16_t s = *(uint16_t *)val;
@@ -1048,6 +1061,24 @@ esp_err_t pp_zigbee_device_start(void)
     ESP_RETURN_ON_ERROR(esp_zb_platform_config(&config), TAG, "platform config");
     xTaskCreate(esp_zb_task, "zb_main", 8192, NULL, 5, NULL);
     return ESP_OK;
+}
+
+void pp_zigbee_netinfo(uint16_t *pan_id, uint16_t *short_addr, uint8_t *channel,
+                       uint32_t *poll_ms)
+{
+    if (pan_id)     *pan_id     = s_stack_started ? esp_zb_get_pan_id() : 0;
+    if (short_addr) *short_addr = s_stack_started ? esp_zb_get_short_address() : 0xFFFF;
+    if (channel)    *channel    = s_stack_started ? esp_zb_get_current_channel() : 0;
+    if (poll_ms) {
+#if defined(CONFIG_ZB_ZED)
+        /* The setter's header says milliseconds; the getter's says nothing. Measured: setting
+         * 5000 reads back as 5000000, so the getter returns MICROseconds. Convert here rather
+         * than leaking a units mismatch into every caller. */
+        *poll_ms = esp_zb_get_default_long_poll_interval() / 1000u;
+#else
+        *poll_ms = 0;                 /* a Router does not poll a parent */
+#endif
+    }
 }
 
 bool pp_zigbee_is_joined(void)

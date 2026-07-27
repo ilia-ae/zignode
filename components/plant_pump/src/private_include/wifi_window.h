@@ -52,3 +52,10 @@ void      pp_wifi_close(void);
 pp_wifi_state_t pp_wifi_state(void);
 uint32_t        pp_wifi_ip4(void);            /* network byte order; 0 when not connected */
 uint16_t        pp_wifi_remaining_min(void);  /* 0 when closed or always-on               */
+
+/* Link health as the DEVICE sees it, which is the view that matters: an external ping only
+ * proves the path from wherever you happen to be standing. A background ICMP session runs
+ * while Wi-Fi is up, aimed at CONFIG_PLANT_PUMP_PING_TARGET (empty = the DHCP gateway).
+ * `rtt_ms` is the last round trip (0 = no reply yet); any pointer may be NULL. */
+void pp_wifi_ping_stats(uint32_t *rtt_ms, uint32_t *sent, uint32_t *lost,
+                        char *target, size_t target_len);

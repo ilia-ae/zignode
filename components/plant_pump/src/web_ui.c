@@ -15,6 +15,7 @@ static const char *TAG = "web";
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -24,6 +25,7 @@ static const char *TAG = "web";
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "mbedtls/base64.h"
+#include "nvs.h"
 
 #include "pump_control.h"
 #include "watering_engine.h"
@@ -31,50 +33,40 @@ static const char *TAG = "web";
 #include "wifi_window.h"
 #include "event_log.h"
 #include "plant_pump.h"
+#include "zigbee_device.h"
+#include "esp_wifi.h"
 
 #define OTA_CHUNK 2048
 
 static httpd_handle_t s_httpd;
 
-/* ---- the page. Deliberately one small self-contained string: no CDN, no build step, and it
- * has to survive being served by a device with a few hundred KB of flash to spare. -------- */
-static const char PAGE[] =
-"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-"<title>Plant pump</title><style>"
-"body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:1.2rem;max-width:34rem;"
-"background:#10151b;color:#e7edf3}h1{font-size:1.1rem;margin:0 0 1rem}"
-"table{width:100%;border-collapse:collapse;margin-bottom:1.2rem}"
-"td{padding:.35rem 0;border-bottom:1px solid #22303d}td:last-child{text-align:right;color:#9fb3c8}"
-"button{font:inherit;padding:.55rem 1rem;margin-right:.5rem;border:0;border-radius:.4rem;"
-"background:#2b6cb0;color:#fff;cursor:pointer}button.off{background:#3a4553}"
-"form{margin-top:1.2rem;padding-top:1rem;border-top:1px solid #22303d}"
-"#msg{margin-top:.8rem;color:#7fd18b;min-height:1.2em}</style>"
-"<h1>Plant pump <span id=ver></span></h1>"
-"<table id=t></table>"
-"<button onclick=pump(1)>Pump ON</button><button class=off onclick=pump(0)>Pump OFF</button>"
-"<form id=f><b>Firmware update</b><br><input type=file id=fw accept='.bin'> "
-"<button type=submit>Upload</button></form><div id=msg></div>"
-"<script>"
-"const R={0:'idle',1:'pulsing',2:'soaking',3:'standing down'};"
-"const V={0:'none',1:'automation off',2:'boot grace',3:'pump busy',4:'no rule',5:'not due',"
-"6:'no clock',7:'moisture stale',8:'not dry',9:'min gap',10:'daily budget',11:'rule budget',"
-"12:'run limit',13:'pump refused'};"
-"async function tick(){try{const s=await(await fetch('/api/status')).json();"
-"ver.textContent='v'+s.version;t.innerHTML="
-"row('Pump',s.pump?'ON':'off')+row('Automation',s.automation?'on':'off')+"
-"row('Engine',R[s.engine]||s.engine)+row('Why idle',V[s.veto]||s.veto)+"
-"row('Soil moisture',s.moisture<0?'—':s.moisture+' %')+"
-"row('Used today',s.today_s+' s / '+s.runs+' runs')+"
-"row('Program serial',s.serial)+row('Window closes in',s.window_left+' min')+"
-"row('Uptime',s.uptime+' s');}catch(e){}}"
-"function row(k,v){return '<tr><td>'+k+'</td><td>'+v+'</td></tr>'}"
-"async function pump(on){await fetch('/api/pump',{method:'POST',body:JSON.stringify({on:!!on})});tick()}"
-"f.onsubmit=async e=>{e.preventDefault();const b=fw.files[0];if(!b)return;"
-"msg.textContent='uploading '+b.size+' bytes…';"
-"const r=await fetch('/api/ota',{method:'POST',body:b});"
-"msg.textContent=await r.text();};"
-"tick();setInterval(tick,2000);"
-"</script>";
+#define NVS_NS        "plantpump"
+#define NVS_KEY_AUTO  "web_auto"
+
+bool pp_web_autostart(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 1;                      /* default ON */
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_u8(h, NVS_KEY_AUTO, &v) != ESP_OK) v = 1;
+        nvs_close(h);
+    }
+    return v != 0;
+}
+
+esp_err_t pp_web_set_autostart(bool on)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, NVS_KEY_AUTO, on ? 1 : 0);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    ESP_LOGW(TAG, "autostart %s", on ? "enabled" : "disabled");
+    return err;
+}
+
+#include "web_page.h"      /* PAGE[] — markup is data, not logic */
 
 /* ---- auth ------------------------------------------------------------------------------- */
 
@@ -116,16 +108,199 @@ static esp_err_t h_status(httpd_req_t *req)
     uint8_t age = 0xFF; pp_msrc_t src = PP_MSRC_LOCAL_ADC;
     int moist = pp_we_effective_moisture(&age, &src);
 
-    char buf[512];
+    uint16_t pan = 0, shrt = 0xFFFF; uint8_t zch = 0; uint32_t poll_ms = 0;
+    pp_zigbee_netinfo(&pan, &shrt, &zch, &poll_ms);
+
+    /* Wi-Fi facts come from the driver rather than from what we asked for: the point of a
+     * diagnostics page is to show what IS, not what was configured. */
+    wifi_ap_record_t ap = {0};
+    const bool assoc = (esp_wifi_sta_get_ap_info(&ap) == ESP_OK);
+    const uint32_t ip = pp_wifi_ip4();
+
+    uint32_t prtt = 0, psent = 0, plost = 0; char ptarget[16] = "";
+    pp_wifi_ping_stats(&prtt, &psent, &plost, ptarget, sizeof(ptarget));
+
+    char buf[900];
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
         "\"moisture\":%d,\"moisture_age\":%u,\"today_s\":%u,\"runs\":%u,\"serial\":%lu,"
-        "\"window_left\":%u,\"uptime\":%lu,\"flags\":%u}",
+        "\"window_left\":%u,\"uptime\":%lu,\"flags\":%u,"
+        "\"zb_joined\":%d,\"zb_role\":\"%s\",\"zb_pan\":%u,\"zb_short\":%u,"
+        "\"zb_channel\":%u,\"zb_poll_ms\":%lu,"
+        "\"wifi_state\":%d,\"wifi_ssid\":\"%s\",\"wifi_rssi\":%d,\"wifi_channel\":%u,"
+        "\"ip\":\"%u.%u.%u.%u\","
+        "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu}",
         plant_pump_version(), pp_pump_is_on() ? 1 : 0, pp_we_is_enabled() ? 1 : 0,
         (int)pp_we_state(), (int)pp_we_last_veto(), moist, (unsigned)age,
         (unsigned)pp_we_today_run_s(), (unsigned)pp_we_today_runs(),
         (unsigned long)pp_wp_serial(), (unsigned)pp_wifi_remaining_min(),
-        (unsigned long)(esp_timer_get_time() / 1000000), (unsigned)pp_pump_status_flags());
+        (unsigned long)(esp_timer_get_time() / 1000000), (unsigned)pp_pump_status_flags(),
+        pp_zigbee_is_joined() ? 1 : 0,
+#if defined(CONFIG_ZB_ZED)
+        "end device",
+#else
+        "router",
+#endif
+        (unsigned)pan, (unsigned)shrt, (unsigned)zch,
+        (unsigned long)poll_ms,
+        (int)pp_wifi_state(), assoc ? (const char *)ap.ssid : "", assoc ? ap.rssi : 0,
+        assoc ? ap.primary : 0,
+        (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
+        (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF),
+        ptarget, (unsigned long)prtt, (unsigned long)psent, (unsigned long)plost);
+
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, buf, n);
+}
+
+/* Tiny extractor for our own small JSON bodies. A parser would be more code than the thing
+ * it parses, and every producer of these bodies is the page we serve. */
+static int json_int(const char *body, const char *key, int fallback)
+{
+    char pat[32];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(body, pat);
+    if (!p) return fallback;
+    p = strchr(p, ':');
+    if (!p) return fallback;
+    p++;
+    while (*p == ' ') p++;
+    if (!strncmp(p, "true", 4))  return 1;
+    if (!strncmp(p, "false", 5)) return 0;
+    return atoi(p);
+}
+
+static int read_body(httpd_req_t *req, char *buf, size_t cap)
+{
+    int len = httpd_req_recv(req, buf, cap - 1);
+    if (len <= 0) return -1;
+    buf[len] = '\0';
+    return len;
+}
+
+static esp_err_t h_auto(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    char body[96];
+    if (read_body(req, body, sizeof(body)) < 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+    const bool on = json_int(body, "on", 0) != 0;
+    pp_we_set_enabled(on);
+    return httpd_resp_sendstr(req, on ? "automation on" : "automation off");
+}
+
+static esp_err_t h_run(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    char body[96];
+    if (read_body(req, body, sizeof(body)) < 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+    const int rule = json_int(body, "rule", 255);
+    esp_err_t err = pp_we_run_rule_now((uint8_t)rule);
+    if (err != ESP_OK) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, esp_err_to_name(err));
+    }
+    return httpd_resp_sendstr(req, rule == 255 ? "cycle aborted" : "rule started (gates still apply)");
+}
+
+static esp_err_t h_reboot(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    if (pp_pump_is_on()) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, "refused: the pump is running");
+    }
+    httpd_resp_sendstr(req, "rebooting");
+    vTaskDelay(pdMS_TO_TICKS(300));
+    esp_restart();
+    return ESP_OK;
+}
+
+static esp_err_t h_rules(httpd_req_t *req)
+{
+    pp_wp_program_t pr;
+    pp_wp_get(&pr);
+
+    char buf[1600];
+    int n = snprintf(buf, sizeof(buf),
+        "{\"daily_budget_s\":%u,\"daily_max_runs\":%u,\"global_min_gap_min\":%u,"
+        "\"moist_max_age_min\":%u,\"active_profile\":%u,\"automation\":%d,\"rules\":[",
+        pr.daily_budget_s, pr.daily_max_runs, pr.global_min_gap_min,
+        pr.moist_max_age_min, pr.active_profile, pp_we_is_enabled() ? 1 : 0);
+
+    for (int i = 0; i < PP_WP_MAX_RULES && n < (int)sizeof(buf) - 200; i++) {
+        const pp_wp_rule_t *r = &pr.rule[i];
+        n += snprintf(buf + n, sizeof(buf) - n,
+            "%s{\"enabled\":%u,\"trigger\":%u,\"action\":%u,\"profiles\":%u,"
+            "\"every_min\":%u,\"pulse_s\":%u,\"soak_s\":%u,\"max_pulses\":%u,"
+            "\"moist_below\":%u,\"moist_stop\":%u,\"min_gap_min\":%u}",
+            i ? "," : "", r->enabled, r->trigger, r->action, r->profile_mask,
+            r->every_min, r->pulse_s, r->soak_s, r->max_pulses,
+            r->moist_below_pct, r->moist_stop_pct, r->min_gap_min);
+    }
+    n += snprintf(buf + n, sizeof(buf) - n, "]}");
+
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, buf, n);
+}
+
+static esp_err_t h_rule_put(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    char body[512];
+    if (read_body(req, body, sizeof(body)) < 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+
+    const int idx = json_int(body, "index", -1);
+    if (idx < 0 || idx >= PP_WP_MAX_RULES) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "index must be 0..7");
+    }
+
+    /* Start from what is stored so a partial body edits rather than blanks the rule. */
+    pp_wp_rule_t r;
+    if (pp_wp_rule_get((uint8_t)idx, &r) != ESP_OK) memset(&r, 0, sizeof(r));
+
+    r.enabled         = (uint8_t)json_int(body, "enabled",      r.enabled);
+    r.trigger         = (uint8_t)json_int(body, "trigger",      r.trigger);
+    r.action          = (uint8_t)json_int(body, "action",       r.action);
+    r.profile_mask    = (uint8_t)json_int(body, "profiles",     r.profile_mask);
+    r.every_min       = (uint16_t)json_int(body, "every_min",   r.every_min);
+    r.pulse_s         = (uint16_t)json_int(body, "pulse_s",     r.pulse_s);
+    r.soak_s          = (uint16_t)json_int(body, "soak_s",      r.soak_s);
+    r.max_pulses      = (uint8_t)json_int(body, "max_pulses",   r.max_pulses);
+    r.moist_below_pct = (uint8_t)json_int(body, "moist_below",  r.moist_below_pct);
+    r.moist_stop_pct  = (uint8_t)json_int(body, "moist_stop",   r.moist_stop_pct);
+    r.min_gap_min     = (uint16_t)json_int(body, "min_gap_min", r.min_gap_min);
+
+    /* The device validates; the page does not get to store something the engine would choke
+     * on. Same authority as the Zigbee rule editor. */
+    pp_wp_err_t v = pp_wp_validate_rule(&r);
+    if (v != PP_WP_OK) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, pp_wp_err_str(v));
+    }
+    if (pp_wp_rule_put((uint8_t)idx, &r) != ESP_OK) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "rejected");
+    }
+    return httpd_resp_sendstr(req, "rule saved");
+}
+
+static esp_err_t h_log(httpd_req_t *req)
+{
+    const uint16_t total = pp_event_log_count();
+    const uint16_t show  = (total > 40) ? 40 : total;      /* newest 40 — the page is a view */
+
+    char buf[2600];
+    int n = snprintf(buf, sizeof(buf), "{\"count\":%u,\"events\":[", total);
+    for (uint16_t k = 0; k < show && n < (int)sizeof(buf) - 120; k++) {
+        const uint16_t i = (uint16_t)(total - show + k);
+        event_rec_t e;
+        if (!pp_event_log_get(i, &e)) continue;
+        n += snprintf(buf + n, sizeof(buf) - n,
+            "%s{\"i\":%u,\"uptime\":%lu,\"type\":%u,\"boot\":%u,\"arg\":%u}",
+            k ? "," : "", i, (unsigned long)e.uptime_s, e.type, e.boot, e.arg);
+    }
+    n += snprintf(buf + n, sizeof(buf) - n, "]}");
 
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, buf, n);
@@ -218,6 +393,7 @@ esp_err_t pp_web_start(void)
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.lru_purge_enable = true;
+    cfg.max_uri_handlers = 12;
     cfg.stack_size       = 6144;           /* the OTA handler does flash work */
     cfg.recv_wait_timeout = 15;            /* a 1 MB upload over a shared radio is not instant */
     cfg.send_wait_timeout = 15;
@@ -230,6 +406,12 @@ esp_err_t pp_web_start(void)
         {.uri = "/api/status",  .method = HTTP_GET,  .handler = h_status},
         {.uri = "/api/pump",    .method = HTTP_POST, .handler = h_pump},
         {.uri = "/api/ota",     .method = HTTP_POST, .handler = h_ota},
+        {.uri = "/api/auto",    .method = HTTP_POST, .handler = h_auto},
+        {.uri = "/api/run",     .method = HTTP_POST, .handler = h_run},
+        {.uri = "/api/reboot",  .method = HTTP_POST, .handler = h_reboot},
+        {.uri = "/api/rules",   .method = HTTP_GET,  .handler = h_rules},
+        {.uri = "/api/rule",    .method = HTTP_POST, .handler = h_rule_put},
+        {.uri = "/api/log",     .method = HTTP_GET,  .handler = h_log},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_httpd, &uris[i]);
 

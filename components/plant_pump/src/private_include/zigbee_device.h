@@ -100,6 +100,11 @@
  * Ignored (UNSUPPORTED) on a Router build. */
 #define ATTR_ZED_POLL_S       0x0054  /* u16, RW */
 
+/* Web panel, controlled from Zigbee so a device you cannot browse to is still configurable.
+ * Two knobs on purpose: one acts NOW, the other decides what happens at the next connect. */
+#define ATTR_WEB_NOW          0x0055  /* u8, RW: 1 = start the server now, 0 = stop it now  */
+#define ATTR_WEB_AUTOSTART    0x0056  /* u8, RW: start with Wi-Fi (persisted, default 1)    */
+
 /* Mirror the engine's live state into the read-only 0xFC00 diagnostics attributes. */
 void pp_zigbee_report_engine(void);
 
@@ -109,6 +114,11 @@ esp_err_t pp_zigbee_device_start(void);
 /* True once the device is actually ON a network (rejoined at boot or freshly steered), which
  * is what the OTA health gate waits for before confirming a new image. */
 bool pp_zigbee_is_joined(void);
+
+/* Live network identity for the diagnostics page. Any pointer may be NULL. Values are
+ * meaningless until pp_zigbee_is_joined() returns true. */
+void pp_zigbee_netinfo(uint16_t *pan_id, uint16_t *short_addr, uint8_t *channel,
+                       uint32_t *poll_ms);   /* poll_ms = 0 on a Router build */
 
 /* Push attribute updates so HA/Z2M reflect device-initiated changes
  * (button press, auto-water, max-runtime cutoff, moisture reading). */

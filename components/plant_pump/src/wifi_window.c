@@ -22,6 +22,8 @@ static const char *TAG = "wifi";
 #include "esp_event.h"
 #include "esp_coexist.h"
 #include "nvs.h"
+#include "ping/ping_sock.h"
+#include "lwip/inet.h"
 
 #include "pump_control.h"
 #include "web_ui.h"
@@ -62,6 +64,79 @@ static bool load_credentials(char *ssid, size_t ssid_len, char *pass, size_t pas
     return ssid[0] != '\0';
 }
 
+
+/* ---- link health, measured from the device ---------------------------------------------- */
+
+static esp_ping_handle_t s_ping;
+static volatile uint32_t s_ping_rtt, s_ping_sent, s_ping_lost;
+static char              s_ping_target[16];
+
+static void ping_ok(esp_ping_handle_t hdl, void *args)
+{
+    (void)args;
+    uint32_t rtt = 0;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &rtt, sizeof(rtt));
+    s_ping_rtt = rtt;
+    s_ping_sent++;
+}
+
+static void ping_timeout(esp_ping_handle_t hdl, void *args)
+{
+    (void)hdl; (void)args;
+    s_ping_rtt = 0;                 /* 0 reads as "no reply", not as "instant" */
+    s_ping_sent++;
+    s_ping_lost++;
+}
+
+static void ping_start(esp_netif_t *netif, const esp_netif_ip_info_t *ip)
+{
+    if (s_ping) return;
+
+    ip_addr_t target = { 0 };
+    const char *cfg = CONFIG_PLANT_PUMP_PING_TARGET;
+    if (cfg[0] != '\0') {
+        ip4_addr_set_u32(&target.u_addr.ip4, ipaddr_addr(cfg));
+        strlcpy(s_ping_target, cfg, sizeof(s_ping_target));
+    } else {
+        /* No target configured: ping the gateway. It is the one host that must be reachable
+         * for anything else to work, and it needs no configuration to find. */
+        ip4_addr_set_u32(&target.u_addr.ip4, ip->gw.addr);
+        snprintf(s_ping_target, sizeof(s_ping_target), IPSTR, IP2STR(&ip->gw));
+    }
+    target.type = IPADDR_TYPE_V4;
+
+    esp_ping_config_t cfgp = ESP_PING_DEFAULT_CONFIG();
+    cfgp.target_addr = target;
+    cfgp.count       = ESP_PING_COUNT_INFINITE;
+    cfgp.interval_ms = CONFIG_PLANT_PUMP_PING_INTERVAL_S * 1000;
+    cfgp.timeout_ms  = 2000;
+    cfgp.data_size   = 32;
+    cfgp.interface   = esp_netif_get_netif_impl_index(netif);
+
+    const esp_ping_callbacks_t cbs = { .on_ping_success = ping_ok, .on_ping_timeout = ping_timeout };
+    s_ping_rtt = s_ping_sent = s_ping_lost = 0;
+    if (esp_ping_new_session(&cfgp, &cbs, &s_ping) != ESP_OK) { s_ping = NULL; return; }
+    if (esp_ping_start(s_ping) != ESP_OK) { esp_ping_delete_session(s_ping); s_ping = NULL; return; }
+    ESP_LOGI(TAG, "pinging %s every %ds", s_ping_target, CONFIG_PLANT_PUMP_PING_INTERVAL_S);
+}
+
+static void ping_stop(void)
+{
+    if (!s_ping) return;
+    esp_ping_stop(s_ping);
+    esp_ping_delete_session(s_ping);
+    s_ping = NULL;
+}
+
+void pp_wifi_ping_stats(uint32_t *rtt_ms, uint32_t *sent, uint32_t *lost,
+                        char *target, size_t target_len)
+{
+    if (rtt_ms) *rtt_ms = s_ping_rtt;
+    if (sent)   *sent   = s_ping_sent;
+    if (lost)   *lost   = s_ping_lost;
+    if (target && target_len) strlcpy(target, s_ping_target, target_len);
+}
+
 /* ---- events ----------------------------------------------------------------------------- */
 
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -96,9 +171,17 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     s_tries = 0;
     s_state = PP_WIFI_CONNECTED;
 
-    /* The window is only worth opening if something answers on the other end. */
-    esp_err_t err = pp_web_start();
-    if (err != ESP_OK) ESP_LOGE(TAG, "web server failed to start: %s", esp_err_to_name(err));
+    ping_start(s_netif, &e->ip_info);
+
+    /* The window is only worth opening if something answers on the other end — unless the
+     * panel was deliberately switched off, in which case Wi-Fi is still up for ping and OTA
+     * over Zigbee, just with nothing listening. */
+    if (pp_web_autostart()) {
+        esp_err_t err = pp_web_start();
+        if (err != ESP_OK) ESP_LOGE(TAG, "web server failed to start: %s", esp_err_to_name(err));
+    } else {
+        ESP_LOGW(TAG, "web panel autostart is off — nothing listening on :80");
+    }
 
     ESP_LOGW(TAG, "window open: http://" IPSTR "/ for %u more minute(s)",
              IP2STR(&e->ip_info.ip), (unsigned)pp_wifi_remaining_min());
@@ -263,6 +346,7 @@ void pp_wifi_close(void)
      * attribute still says something useful after the radio is down. */
     if (s_state == PP_WIFI_CONNECTING || s_state == PP_WIFI_CONNECTED) s_state = PP_WIFI_OFF;
 
+    ping_stop();
     pp_web_stop();               /* nothing should be listening once the radio is down */
 
     if (s_running) {

@@ -60,10 +60,14 @@ menu "Plant Pump"
             End Device is the supportable way to get it.
 
             WHAT IT COSTS: the device stops relaying for other Zigbee devices, and it needs a
-            parent within range. This firmware never calls esp_zb_sleep_enable(), so the
-            receiver stays on and commands are NOT delayed by this interval — polling is how
-            the device collects anything its parent buffered, and keeps the parent from aging
-            it out. 60000 ms is once a minute.
+            parent within range.
+
+            AND IT BOUNDS COMMAND LATENCY. Measured, correcting an earlier assumption: as an
+            End Device the parent buffers commands, and three sent 6 s apart arrived together
+            130 ms apart on the next poll. So this interval is the worst case for how long
+            "turn the pump off" can sit waiting. 60000 ms is once a minute and far too slow
+            for something that moves water; 5000 ms cost nothing measurable on mains power and
+            delivered eight consecutive commands within ~1 s each.
 
     config PLANT_PUMP_ZED_POLL_DEBUG_MS
         int "End Device: poll interval in a debug build (ms)"
@@ -104,6 +108,25 @@ menu "Plant Pump"
         string "Wi-Fi password (fallback — NVS wins)"
         depends on PLANT_PUMP_ENABLE_WIFI
         default ""
+
+    config PLANT_PUMP_PING_TARGET
+        string "Host the device pings to check its own link (empty = the DHCP gateway)"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        default ""
+        help
+            An IPv4 address, e.g. 10.0.1.1. Left empty the device pings whatever gateway DHCP
+            gave it, which needs no configuration and is the one host that must be reachable
+            for anything else to work.
+
+            This measures the link from the DEVICE's side. That is the number that matters
+            when Wi-Fi and Zigbee share one radio: a ping from your laptop only proves the
+            path from where you are standing.
+
+    config PLANT_PUMP_PING_INTERVAL_S
+        int "Seconds between pings"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        range 2 3600
+        default 10
 
     config PLANT_PUMP_WEB_PASSWORD
         string "Password for the web UI's pump and OTA endpoints (empty = no auth)"
