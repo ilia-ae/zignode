@@ -114,6 +114,8 @@ const ATTRS = [
     {prop: 'ping_loss_pct',     id: 0x0058, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', unit: '%', desc: 'Packet loss since the Wi-Fi link came up — the number that shows what sharing one radio with Zigbee costs'},
     {prop: 'total_run_s',       id: 0x0059, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', unit: 's', desc: 'Lifetime pump-seconds, persisted across reboots'},
     {prop: 'energy_wh',         id: 0x005A, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', unit: 'Wh', desc: 'Runtime x the pump\'s rated power (CONFIG_PLANT_PUMP_POWER_MW). An ESTIMATE — there is no current sensor on the board, so 0 means the rating was left unset'},
+    {prop: 'time_source',       id: 0x005B, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Where the wall clock came from: 0 none (time-of-day rules refuse to run), 1 the Zigbee coordinator, 2 SNTP'},
+    {prop: 'time_age_s',        id: 0x005C, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', unit: 's', desc: 'Seconds since the clock was last synced'},
     {prop: 'zed_poll_s',        id: 0x0054, type: T.U16, access: 'ALL', cat: 'config', unit: 's', min: 1, max: 3600, desc: 'End Device role only: how often the device polls its parent. Does NOT delay commands (the receiver stays on) — it is how buffered messages are collected. Not persisted: a reboot returns to the built-in value. Ignored on a Router build'},
 ];
 

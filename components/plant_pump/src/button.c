@@ -136,7 +136,7 @@ static void button_task(void *arg)
             bool en = !pp_we_is_enabled();
             ESP_LOGI(TAG, "double-press -> auto-water %s", en ? "ON" : "OFF");
             pp_we_set_enabled(en);
-            pp_g_settings.auto_enabled = en;   /* persist so it survives reboot (matches the Zigbee path) */
+            pp_settings()->auto_enabled = en;   /* persist so it survives reboot (matches the Zigbee path) */
             pp_pump_settings_save_field();
             pp_notify_auto(pp_we_is_enabled());
             /* the second press is still held; its release wakes the idle loop, where the

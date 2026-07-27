@@ -43,3 +43,9 @@ CONFIG_ZB_ZED=y
 # minute is far too long for something moving water. Five seconds costs twelve small frames
 # a minute on a mains-powered device.
 CONFIG_PLANT_PUMP_ZED_POLL_MS=5000
+
+# ---- Take the NTP server from DHCP ----
+# esp_netif_sntp refuses server_from_dhcp without this and fails init outright, leaving the
+# device with only the Zigbee clock. On a home LAN the router is the best NTP source anyway:
+# it answers instantly and works with no internet access at all.
+CONFIG_LWIP_DHCP_GET_NTP_SRV=y

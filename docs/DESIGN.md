@@ -182,6 +182,9 @@ Everything below is component-private; `include/plant_pump.h` is the whole publi
 | `event_log.c` | Bounded wear-safe persistent event ring in the dedicated `evtlog` partition; serial dump at boot + Zigbee cursor readout (0xFC00 attrs 0x000B–0x000E). |
 | `zigbee_device.c` | Stack init, endpoints/clusters, the 0xFC00 surface including the staged rule editor, reporting, OTA client + pump interlock. |
 | `ota_guard.c` | Decides whether a freshly installed image keeps running: confirms only once the pump is parked and Zigbee has joined, with a fallback for an offline coordinator. |
+| `time_source.c` | The wall clock, from SNTP (C6, Wi-Fi) or the Zigbee coordinator's Time cluster (both boards). SNTP wins while fresh; with no source at all, time-of-day rules refuse rather than approximate an hour from uptime. |
+| `wifi_window.c` | Wi-Fi as a self-closing maintenance window, or permanently on when configured — see docs/ZIGBEE.md §0 for what that costs Zigbee. |
+| `web_ui.c` / `web_page.h` | The device's own control panel over HTTP: status, pump, the rule editor, the event log, radio diagnostics and firmware upload. |
 | `ir_blaster.c` | NEC transmit over RMT (H2 only; on the C6 that GPIO is the RF switch). |
 
 ## 5. LED states (WS2812, single pixel)

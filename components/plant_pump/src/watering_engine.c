@@ -18,6 +18,7 @@
 #include "pump_control.h"
 #include "moisture.h"
 #include "event_log.h"
+#include "time_source.h"
 #include "pp_notify.h"
 #include "zigbee_device.h"
 #include "app_config.h"
@@ -322,11 +323,29 @@ static bool rule_due(const pp_wp_rule_t *r, uint8_t idx, bool forced)
     case PP_WP_TRIG_ON_DEMAND:
         return false;                        /* only via pp_we_run_rule_now() */
 
-    case PP_WP_TRIG_TIME_OF_DAY:
-        /* Needs a wall clock, which this build does not have yet (Stage C). Refuse
-         * loudly rather than approximating a time of day from uptime. */
-        set_veto(PP_WE_VETO_NO_CLOCK, idx);
-        return false;
+    case PP_WP_TRIG_TIME_OF_DAY: {
+        uint16_t nowm; uint8_t today;
+        if (!pp_time_of_day(&nowm, &today)) {
+            /* Still refuse rather than approximate a time of day from uptime: watering at
+             * roughly the right hour is worse than not watering. */
+            set_veto(PP_WE_VETO_NO_CLOCK, idx);
+            return false;
+        }
+        if (r->dow_mask && !(r->dow_mask & today)) return false;      /* not one of its days */
+
+        /* Catch-up window: a device that was rebooting or off the network at 06:00 should
+         * still water at 06:12, but not at 18:00. */
+        const uint16_t catchup = r->tod_catchup_min ? r->tod_catchup_min : 30;
+        if (nowm < r->tod_min || nowm > (uint16_t)(r->tod_min + catchup)) return false;
+
+        /* At most once per 23 h, so a rule cannot fire repeatedly across its whole window.
+         * Persisted, so it survives a reboot inside the window. */
+        if (s_st.rule_last_eval_s[idx] &&
+            (uint32_t)(n - s_st.rule_last_eval_s[idx]) < 23u * 3600u) return false;
+        s_st.rule_last_eval_s[idx] = n;
+        s_st_dirty = true;
+        return true;
+    }
 
     case PP_WP_TRIG_EVERY_N_MIN: {
         if (r->every_min == 0) return false;
@@ -359,13 +378,24 @@ static bool rule_conditions_ok(const pp_wp_rule_t *r, uint8_t idx)
 {
     uint32_t n = now_s();
 
-    if (r->cond_flags & PP_WP_COND_REQUIRE_CLOCK) {
-        set_veto(PP_WE_VETO_NO_CLOCK, idx);
-        return false;                                  /* no wall clock in this build */
-    }
-    if (r->cond_flags & PP_WP_COND_TIME_WINDOW) {
-        set_veto(PP_WE_VETO_NO_CLOCK, idx);
-        return false;
+    if (r->cond_flags & (PP_WP_COND_REQUIRE_CLOCK | PP_WP_COND_TIME_WINDOW)) {
+        uint16_t nowm;
+        if (!pp_time_of_day(&nowm, NULL)) {
+            set_veto(PP_WE_VETO_NO_CLOCK, idx);
+            return false;
+        }
+        if (r->cond_flags & PP_WP_COND_TIME_WINDOW) {
+            const uint16_t a = r->win_start_min, b = r->win_end_min;
+            /* a == b means "window unused". A window that wraps midnight (22:00-06:00) is
+             * the normal case for watering, so it has to be handled, not rejected. */
+            const bool inside = (a == b) ? true
+                              : (a < b)  ? (nowm >= a && nowm < b)
+                                         : (nowm >= a || nowm < b);
+            if (!inside) {
+                set_veto(PP_WE_VETO_NOT_DUE, idx);
+                return false;
+            }
+        }
     }
     if (r->cond_flags & (PP_WP_COND_MOIST_BELOW | PP_WP_COND_REQUIRE_FRESH)) {
         uint8_t pct; uint32_t age;

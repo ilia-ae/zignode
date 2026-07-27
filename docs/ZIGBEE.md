@@ -37,6 +37,17 @@ maintenance and wrong as a permanent arrangement.
 Image size, same firmware, C6: Router 1 179 152 B, **End Device 1 063 296 B** — the End Device
 stack is ~116 KB lighter.
 
+### The rule editor is slow on an End Device
+
+Each 0xFC00 attribute write is a round trip, and an End Device collects them from its parent
+on the poll interval. Measured with a 5 s poll: consecutive field writes landed **16 s apart**,
+so a fifteen-field `rule_write` takes minutes and can time out. That is not a bug in either
+layer, it is what a polled device costs.
+
+Practical consequence: on a C6 with the web panel, **edit rules over HTTP** — the same
+validation runs on the device, and a full rule is one request. Zigbee remains the right path
+for single values (`pump_mode`, a threshold, the master switch) and is the only path on the H2.
+
 ### Polling (End Device only)
 
 `CONFIG_PLANT_PUMP_ZED_POLL_MS` (default **60 000**, once a minute) and, in a debug build,

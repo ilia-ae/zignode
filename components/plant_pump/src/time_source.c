@@ -1,0 +1,147 @@
+/*
+ * time_source.c — see time_source.h for why there are two providers and which one wins.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Ilia Arestov
+ */
+#include "time_source.h"
+
+#include <string.h>
+#include <time.h>
+#include <sys/time.h>
+
+#include "pp_internal.h"
+#include "esp_log.h"
+#include "esp_check.h"
+#include "esp_timer.h"
+
+#if CONFIG_PLANT_PUMP_ENABLE_WIFI
+#include "esp_netif.h"
+#include "esp_event.h"
+#include "esp_netif_sntp.h"
+#include "esp_sntp.h"
+#include "wifi_window.h"
+#endif
+
+static const char *TAG = "time";
+
+/* Zigbee counts from 2000-01-01; Unix from 1970-01-01. */
+#define ZB_EPOCH_OFFSET  946684800UL
+
+/* How long an SNTP sync is considered fresher than anything Zigbee could offer. Beyond this
+ * we take whatever arrives — a slightly jittery clock beats a stale one. */
+#define SNTP_PREFERRED_S (6 * 3600)
+
+static volatile pp_time_src_t s_src;
+static volatile int64_t       s_synced_at_us;
+static esp_timer_handle_t     s_poll;
+
+static void adopt(time_t unix_s, pp_time_src_t src)
+{
+    /* Sanity: anything before 2024 is a provider that does not actually know the time. Taking
+     * it would make every schedule fire at once. */
+    if (unix_s < 1704067200L) {
+        ESP_LOGW(TAG, "ignoring implausible time %lld from source %d", (long long)unix_s, (int)src);
+        return;
+    }
+    if (src == PP_TIME_ZIGBEE && s_src == PP_TIME_SNTP && pp_time_age_s() < SNTP_PREFERRED_S) {
+        return;                                   /* SNTP is fresh; leave it alone */
+    }
+
+    struct timeval tv = { .tv_sec = unix_s, .tv_usec = 0 };
+    settimeofday(&tv, NULL);
+    s_src          = src;
+    s_synced_at_us = esp_timer_get_time();
+
+    char buf[32];
+    struct tm tm_local;
+    localtime_r(&unix_s, &tm_local);
+    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_local);
+    ESP_LOGW(TAG, "clock set from %s: %s (local)", src == PP_TIME_SNTP ? "SNTP" : "Zigbee", buf);
+}
+
+void pp_time_from_zigbee(uint32_t zb_utc)
+{
+    adopt((time_t)zb_utc + ZB_EPOCH_OFFSET, PP_TIME_ZIGBEE);
+}
+
+#if CONFIG_PLANT_PUMP_ENABLE_WIFI
+static void on_sntp(struct timeval *tv)
+{
+    adopt(tv->tv_sec, PP_TIME_SNTP);
+}
+#endif
+
+/* Re-ask periodically: SNTP keeps itself honest, but the Zigbee path is a poll, and a device
+ * that syncs once at boot drifts for as long as it stays up. */
+static void poll_cb(void *arg)
+{
+    (void)arg;
+    pp_time_request_zigbee();
+}
+
+esp_err_t pp_time_init(void)
+{
+    /* POSIX TZ string. Rules are written in LOCAL minutes past midnight, so without this a
+     * "06:00" rule would fire at 06:00 UTC — right number, wrong morning. */
+    setenv("TZ", CONFIG_PLANT_PUMP_TZ, 1);
+    tzset();
+
+#if CONFIG_PLANT_PUMP_ENABLE_WIFI
+    /* SNTP registers an IP event handler, so the netif layer and the default event loop have
+     * to exist FIRST. They normally do not yet: Wi-Fi is brought up after this, deliberately,
+     * so that Zigbee joins on a quiet radio. Both calls are safe to repeat — the Wi-Fi module
+     * makes the same ones and tolerates ESP_ERR_INVALID_STATE. Without this, SNTP fails at
+     * init with "Failed to register IP event" and the device silently has only one clock. */
+    esp_netif_init();
+    esp_event_loop_create_default();
+
+    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_PLANT_PUMP_SNTP_SERVER);
+    cfg.start                 = true;
+    cfg.server_from_dhcp      = true;     /* the router usually is the best NTP server here */
+    cfg.renew_servers_after_new_IP = true;
+    cfg.sync_cb               = on_sntp;
+    esp_err_t err = esp_netif_sntp_init(&cfg);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "SNTP init failed: %s (Zigbee time still available)", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(TAG, "SNTP armed (server '%s' + DHCP-provided)", CONFIG_PLANT_PUMP_SNTP_SERVER);
+    }
+#endif
+
+    const esp_timer_create_args_t a = { .callback = poll_cb, .name = "time_poll" };
+    ESP_RETURN_ON_ERROR(esp_timer_create(&a, &s_poll), TAG, "poll timer");
+    ESP_RETURN_ON_ERROR(esp_timer_start_periodic(s_poll,
+                        (uint64_t)CONFIG_PLANT_PUMP_TIME_POLL_MIN * 60ULL * 1000000ULL),
+                        TAG, "poll start");
+
+    ESP_LOGI(TAG, "TZ=%s, asking the coordinator every %d min",
+             CONFIG_PLANT_PUMP_TZ, CONFIG_PLANT_PUMP_TIME_POLL_MIN);
+    return ESP_OK;
+}
+
+bool pp_time_of_day(uint16_t *minutes_past_midnight, uint8_t *dow_bit)
+{
+    if (s_src == PP_TIME_NONE) return false;
+
+    time_t now = time(NULL);
+    struct tm t;
+    localtime_r(&now, &t);
+    if (t.tm_year < 124) return false;            /* clock lost (year < 2024) */
+
+    if (minutes_past_midnight) *minutes_past_midnight = (uint16_t)(t.tm_hour * 60 + t.tm_min);
+    if (dow_bit) {
+        /* tm_wday is 0=Sunday; the rule mask is bit0=Monday. */
+        const int mon0 = (t.tm_wday + 6) % 7;
+        *dow_bit = (uint8_t)(1u << mon0);
+    }
+    return true;
+}
+
+pp_time_src_t pp_time_source(void) { return s_src; }
+
+uint32_t pp_time_age_s(void)
+{
+    if (!s_synced_at_us) return UINT32_MAX;
+    return (uint32_t)((esp_timer_get_time() - s_synced_at_us) / 1000000);
+}

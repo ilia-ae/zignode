@@ -37,7 +37,8 @@
 #include "esp_zigbee_secur.h"          /* esp_zb_secur_network_min_join_lqi_set() */
 #include "aps/esp_zigbee_aps.h"        /* esp_zb_aps_get_trust_center_address() */
 #include "zdo/esp_zigbee_zdo_command.h"/* esp_zb_zdo_device_bind_req() */
-#include "zdo/esp_zigbee_zdo_common.h" /* ESP_ZB_ZDO_BIND_DST_ADDR_MODE_64_BIT_EXTENDED */
+#include "zdo/esp_zigbee_zdo_common.h"
+#include "zcl/esp_zigbee_zcl_time.h" /* ESP_ZB_ZDO_BIND_DST_ADDR_MODE_64_BIT_EXTENDED */
 #include "ha/esp_zigbee_ha_standard.h"
 
 #if CONFIG_PLANT_PUMP_ENABLE_OTA
@@ -48,8 +49,24 @@
 
 #include "wifi_window.h"    /* maintenance window; compiles to stubs without Wi-Fi */
 #include "web_ui.h"
+#include "time_source.h"
 
 static const char *TAG = "zb";
+
+/* ZCL character strings are length-prefixed, so the public API can take plain C strings and
+ * we build the on-the-wire form here. Sized to the ZCL maximum plus the prefix and a NUL. */
+static char s_manuf[34], s_model[34], s_swbuild[34];
+static pp_zb_identity_t s_id;          /* resolved identity; zeroed = built-in defaults */
+
+static void zcl_str(char *dst, size_t cap, const char *s, const char *builtin)
+{
+    if (!s) { memcpy(dst, builtin, strlen(builtin) + 1); return; }
+    size_t n = strlen(s);
+    if (n > cap - 2) n = cap - 2;
+    dst[0] = (char)n;
+    memcpy(dst + 1, s, n);
+    dst[1 + n] = '\0';
+}
 
 /* Basic-cluster identity — MUST match the Z2M converter's zigbeeModel/vendor.
  * modelId is per-board so Z2M can tell the M5NanoH2 and the XIAO-C6 variants apart. */
@@ -174,16 +191,16 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     const uint8_t RW = ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE;
     const uint8_t RO = ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY;
 
-    u16 = pp_g_settings.max_runtime_s;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MAX_RUNTIME_S,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u16 = pp_g_settings.min_off_time_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MIN_OFF_TIME_S,  ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u8  = pp_g_settings.dry_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_DRY_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
-    u8  = pp_g_settings.wet_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WET_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
-    u32 = pp_g_settings.auto_interval_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_INTERVAL_S, ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
-    u16 = pp_g_settings.auto_duration_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_DURATION_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u16 = pp_g_settings.moist_raw_air;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_AIR,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u16 = pp_g_settings.moist_raw_water; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_WATER, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = pp_settings()->max_runtime_s;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MAX_RUNTIME_S,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = pp_settings()->min_off_time_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MIN_OFF_TIME_S,  ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u8  = pp_settings()->dry_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_DRY_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u8  = pp_settings()->wet_threshold_pct; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WET_THRESHOLD, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u32 = pp_settings()->auto_interval_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_INTERVAL_S, ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
+    u16 = pp_settings()->auto_duration_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_DURATION_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = pp_settings()->moist_raw_air;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_AIR,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u16 = pp_settings()->moist_raw_water; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_WATER, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
-    u8  = (uint8_t)pp_g_settings.mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+    u8  = (uint8_t)pp_settings()->mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IR_NEC,           ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
     /* ---- watering engine + programmable rules ---- */
     {
@@ -247,6 +264,8 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PING_LOSS_PCT, ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TOTAL_RUN_S,   ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENERGY_WH,     ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TIME_SOURCE,   ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TIME_AGE_S,    ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
 
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
@@ -274,10 +293,10 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
 static esp_zb_attribute_list_t *create_ota_cluster(void)
 {
     esp_zb_ota_cluster_cfg_t ota_cfg = {
-        .ota_upgrade_file_version        = OTA_UPGRADE_FILE_VERSION,
+        .ota_upgrade_file_version        = s_id.ota_file_version,
         .ota_upgrade_downloaded_file_ver = 0xFFFFFFFF,
-        .ota_upgrade_manufacturer        = OTA_UPGRADE_MANUFACTURER,
-        .ota_upgrade_image_type          = OTA_UPGRADE_IMAGE_TYPE,
+        .ota_upgrade_manufacturer        = s_id.ota_manufacturer,
+        .ota_upgrade_image_type          = s_id.ota_image_type,
     };
     esp_zb_attribute_list_t *ota = esp_zb_ota_cluster_create(&ota_cfg);
 
@@ -306,10 +325,10 @@ static esp_zb_cluster_list_t *create_pump_ep(void)
     esp_zb_attribute_list_t *basic = esp_zb_cluster_list_get_cluster(
         cl, ESP_ZB_ZCL_CLUSTER_ID_BASIC, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
     if (basic) {
-        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, (void *)ZB_MANUF_NAME);
-        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, (void *)ZB_MODEL_NAME);
+        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, s_manuf);
+        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, s_model);
         /* swBuildId -> Z2M/HA "Firmware version" (was "Unknown" without it). */
-        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID, (void *)ZB_SW_BUILD_ID);
+        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID, s_swbuild);
     }
 
 #if CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER
@@ -562,6 +581,14 @@ void pp_zigbee_report_engine(void)
      * from a nameplate estimate would be false precision. */
     u32 = (uint32_t)(((uint64_t)run_s * CONFIG_PLANT_PUMP_POWER_MW) / 3600000ULL);
     esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_ENERGY_WH, &u32, false);
+
+    u8  = (uint8_t)pp_time_source();
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_TIME_SOURCE, &u8, false);
+    {   /* UINT32_MAX means "never synced"; clamp so a dashboard shows a number, not 4 billion */
+        uint32_t age = pp_time_age_s();
+        u32 = (age == UINT32_MAX) ? 0xFFFFFFFEu : age;
+    }
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_TIME_AGE_S, &u32, false);
     esp_zb_lock_release();
 }
 
@@ -587,7 +614,7 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             break;
         case EP_AUTOWATER:
             pp_we_set_enabled(on);
-            pp_g_settings.auto_enabled = on;
+            pp_settings()->auto_enabled = on;
             pp_pump_settings_save_field();
             break;
         default: break;
@@ -600,29 +627,29 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
     if (cluster == PUMP_CFG_CLUSTER_ID && ep == EP_PUMP) {
         switch (attr) {
         case ATTR_MAX_RUNTIME_S:
-            pp_g_settings.max_runtime_s = *(uint16_t *)val; pp_pump_set_max_runtime_s(pp_g_settings.max_runtime_s); break;
+            pp_settings()->max_runtime_s = *(uint16_t *)val; pp_pump_set_max_runtime_s(pp_settings()->max_runtime_s); break;
         case ATTR_MIN_OFF_TIME_S:
-            pp_g_settings.min_off_time_s = *(uint16_t *)val; pp_pump_set_min_off_time_s(pp_g_settings.min_off_time_s); break;
+            pp_settings()->min_off_time_s = *(uint16_t *)val; pp_pump_set_min_off_time_s(pp_settings()->min_off_time_s); break;
         case ATTR_DRY_THRESHOLD:
-            pp_g_settings.dry_threshold_pct = *(uint8_t *)val; break;
+            pp_settings()->dry_threshold_pct = *(uint8_t *)val; break;
         case ATTR_WET_THRESHOLD:
-            pp_g_settings.wet_threshold_pct = *(uint8_t *)val; break;
+            pp_settings()->wet_threshold_pct = *(uint8_t *)val; break;
         case ATTR_AUTO_INTERVAL_S:
-            pp_g_settings.auto_interval_s = *(uint32_t *)val; break;   /* legacy: superseded by the rule table */
+            pp_settings()->auto_interval_s = *(uint32_t *)val; break;   /* legacy: superseded by the rule table */
         case ATTR_AUTO_DURATION_S:
-            pp_g_settings.auto_duration_s = *(uint16_t *)val; break;   /* legacy: superseded by the rule table */
+            pp_settings()->auto_duration_s = *(uint16_t *)val; break;   /* legacy: superseded by the rule table */
         case ATTR_MOIST_RAW_AIR:
-            pp_g_settings.moist_raw_air = *(uint16_t *)val;
-            pp_moisture_set_calibration(pp_g_settings.moist_raw_air, pp_g_settings.moist_raw_water); break;
+            pp_settings()->moist_raw_air = *(uint16_t *)val;
+            pp_moisture_set_calibration(pp_settings()->moist_raw_air, pp_settings()->moist_raw_water); break;
         case ATTR_MOIST_RAW_WATER:
-            pp_g_settings.moist_raw_water = *(uint16_t *)val;
-            pp_moisture_set_calibration(pp_g_settings.moist_raw_air, pp_g_settings.moist_raw_water); break;
+            pp_settings()->moist_raw_water = *(uint16_t *)val;
+            pp_moisture_set_calibration(pp_settings()->moist_raw_air, pp_settings()->moist_raw_water); break;
         case ATTR_PUMP_MODE: {
             pump_mode_t m = (pump_mode_t)(*(uint8_t *)val);
             if (m > PUMP_MODE_BOTH) m = PUMP_MODE_BOTH;
             pp_pump_set_mode(m);
             pp_moisture_on_mode_change(m);
-            pp_g_settings.mode = m;
+            pp_settings()->mode = m;
             pp_event_log_add(EVT_MODE_CHANGE, (uint16_t)m);
             break;
         }
@@ -932,11 +959,29 @@ static esp_err_t on_ota_value(const esp_zb_zcl_ota_upgrade_value_message_t *msg)
 #endif /* CONFIG_PLANT_PUMP_ENABLE_OTA */
 
 
+/* The only read we ever issue is the coordinator's clock, so anything else here is someone
+ * else's answer and is ignored rather than guessed at. */
+static esp_err_t on_read_attr_resp(const esp_zb_zcl_cmd_read_attr_resp_message_t *msg)
+{
+    if (!msg || msg->info.status != ESP_ZB_ZCL_STATUS_SUCCESS) return ESP_OK;
+    if (msg->info.cluster != ESP_ZB_ZCL_CLUSTER_ID_TIME) return ESP_OK;
+
+    for (const esp_zb_zcl_read_attr_resp_variable_t *v = msg->variables; v; v = v->next) {
+        if (v->status != ESP_ZB_ZCL_STATUS_SUCCESS) continue;
+        if (v->attribute.id != ESP_ZB_ZCL_ATTR_TIME_TIME_ID) continue;
+        if (!v->attribute.data.value) continue;
+        pp_time_from_zigbee(*(uint32_t *)v->attribute.data.value);
+    }
+    return ESP_OK;
+}
+
 static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id, const void *message)
 {
     switch (callback_id) {
     case ESP_ZB_CORE_SET_ATTR_VALUE_CB_ID:
         return on_set_attr((const esp_zb_zcl_set_attr_value_message_t *)message);
+    case ESP_ZB_CORE_CMD_READ_ATTR_RESP_CB_ID:
+        return on_read_attr_resp((const esp_zb_zcl_cmd_read_attr_resp_message_t *)message);
 #if CONFIG_PLANT_PUMP_ENABLE_OTA
     case ESP_ZB_CORE_OTA_UPGRADE_VALUE_CB_ID:
         return on_ota_value((const esp_zb_zcl_ota_upgrade_value_message_t *)message);
@@ -977,6 +1022,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
             } else {
                 ESP_LOGI(TAG, "rejoined existing network (PAN 0x%04hx)", esp_zb_get_pan_id());
                 s_stack_started = true;
+            pp_time_request_zigbee();      /* a schedule is useless without a clock */
                 configure_reporting();   /* re-apply reporting cadence on every boot/rejoin */
                 pp_status_led_set(pp_pump_is_on() ? LED_STATE_PUMPING : LED_STATE_JOINED_IDLE);
                 pp_zigbee_report_pump(pp_pump_is_on(), pp_pump_status_flags());
@@ -992,6 +1038,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
         if (err_status == ESP_OK) {
             ESP_LOGI(TAG, "joined network (PAN 0x%04hx, ch %d)", esp_zb_get_pan_id(), esp_zb_get_current_channel());
             s_stack_started = true;
+            pp_time_request_zigbee();      /* a schedule is useless without a clock */
             configure_reporting();
             pp_status_led_set(LED_STATE_JOINED_IDLE);
             pp_zigbee_report_pump(pp_pump_is_on(), pp_pump_status_flags());
@@ -1046,8 +1093,8 @@ static void esp_zb_task(void *arg)
     /* Pin the join scan to our channel. Mirror the mask into the SECONDARY set too, so a
      * failed primary scan does NOT silently fall back to ALL_CHANNELS and join some other
      * coordinator on a different channel. */
-    esp_zb_set_primary_network_channel_set(PUMP_CHANNEL_MASK);
-    esp_zb_set_secondary_network_channel_set(PUMP_CHANNEL_MASK);
+    esp_zb_set_primary_network_channel_set(s_id.channel_mask);
+    esp_zb_set_secondary_network_channel_set(s_id.channel_mask);
 
     /* Accept a parent regardless of link quality. Without this the stack rejects the
      * coordinator's beacon below the default LQI 32 and steering loops on ESP_FAIL with
@@ -1062,7 +1109,7 @@ static void esp_zb_task(void *arg)
     esp_zb_bdb_set_scan_duration(5);
 
     ESP_LOGI(TAG, "join config: primary/secondary channel mask 0x%08" PRIx32 ", min-join-LQI %d",
-             (uint32_t)PUMP_CHANNEL_MASK, esp_zb_secur_network_min_join_lqi_get());
+             (uint32_t)s_id.channel_mask, esp_zb_secur_network_min_join_lqi_get());
 
     ESP_ERROR_CHECK(esp_zb_start(false));
     esp_zb_stack_main_loop();
@@ -1071,8 +1118,20 @@ static void esp_zb_task(void *arg)
 /* ---------------------------------------------------------------------------
  * Public API
  * ------------------------------------------------------------------------- */
-esp_err_t pp_zigbee_device_start(void)
+esp_err_t pp_zigbee_device_start(const pp_zb_identity_t *id)
 {
+    s_id = id ? *id : (pp_zb_identity_t){0};
+    if (!s_id.ota_manufacturer) s_id.ota_manufacturer = OTA_UPGRADE_MANUFACTURER;
+    if (!s_id.ota_image_type)   s_id.ota_image_type   = OTA_UPGRADE_IMAGE_TYPE;
+    if (!s_id.ota_file_version) s_id.ota_file_version = OTA_UPGRADE_FILE_VERSION;
+    if (!s_id.channel_mask)     s_id.channel_mask     = PUMP_CHANNEL_MASK;
+    zcl_str(s_manuf,   sizeof(s_manuf),   s_id.manufacturer, ZB_MANUF_NAME);
+    zcl_str(s_model,   sizeof(s_model),   s_id.model,        ZB_MODEL_NAME);
+    zcl_str(s_swbuild, sizeof(s_swbuild), s_id.sw_build_id,  ZB_SW_BUILD_ID);
+    ESP_LOGI(TAG, "identity: %s / %s, sw %s; OTA mfr 0x%04x type 0x%04x ver 0x%08lx",
+             s_manuf + 1, s_model + 1, s_swbuild + 1,
+             s_id.ota_manufacturer, s_id.ota_image_type, (unsigned long)s_id.ota_file_version);
+
     esp_zb_platform_config_t config = {
         .radio_config = ESP_ZB_DEFAULT_RADIO_CONFIG(),
         .host_config  = ESP_ZB_DEFAULT_HOST_CONFIG(),
@@ -1098,6 +1157,30 @@ void pp_zigbee_netinfo(uint16_t *pan_id, uint16_t *short_addr, uint8_t *channel,
         *poll_ms = 0;                 /* a Router does not poll a parent */
 #endif
     }
+}
+
+/* Ask the coordinator for the ZCL Time attribute. Addressed to the coordinator explicitly
+ * (short 0x0000, endpoint 1) rather than broadcast: the answer only matters from the one node
+ * that is expected to know, and Zigbee2MQTT answers this cluster. */
+void pp_time_request_zigbee(void)
+{
+    if (!s_stack_started) return;
+
+    static uint16_t attr = ESP_ZB_ZCL_ATTR_TIME_TIME_ID;
+    esp_zb_zcl_read_attr_cmd_t req = {
+        .zcl_basic_cmd = {
+            .dst_addr_u.addr_short = 0x0000,
+            .dst_endpoint          = 1,
+            .src_endpoint          = EP_PUMP,
+        },
+        .address_mode = ESP_ZB_APS_ADDR_MODE_16_ENDP_PRESENT,
+        .clusterID    = ESP_ZB_ZCL_CLUSTER_ID_TIME,
+        .attr_number  = 1,
+        .attr_field   = &attr,
+    };
+    esp_zb_lock_acquire(portMAX_DELAY);
+    esp_zb_zcl_read_attr_cmd_req(&req);
+    esp_zb_lock_release();
 }
 
 bool pp_zigbee_is_joined(void)

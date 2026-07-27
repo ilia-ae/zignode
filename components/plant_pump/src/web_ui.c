@@ -18,6 +18,7 @@ static const char *TAG = "web";
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -35,6 +36,7 @@ static const char *TAG = "web";
 #include "wifi_window.h"
 #include "event_log.h"
 #include "plant_pump.h"
+#include "time_source.h"
 #include "zigbee_device.h"
 #include "esp_wifi.h"
 
@@ -119,6 +121,14 @@ static esp_err_t h_status(httpd_req_t *req)
     const bool assoc = (esp_wifi_sta_get_ap_info(&ap) == ESP_OK);
     const uint32_t ip = pp_wifi_ip4();
 
+    char localbuf[24] = "";
+    if (pp_time_source() != PP_TIME_NONE) {
+        time_t nowt = time(NULL);
+        struct tm lt;
+        localtime_r(&nowt, &lt);
+        strftime(localbuf, sizeof(localbuf), "%Y-%m-%d %H:%M", &lt);
+    }
+
     uint32_t prtt = 0, psent = 0, plost = 0; char ptarget[16] = "";
     pp_wifi_ping_stats(&prtt, &psent, &plost, ptarget, sizeof(ptarget));
 
@@ -132,7 +142,8 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"wifi_state\":%d,\"wifi_ssid\":\"%s\",\"wifi_rssi\":%d,\"wifi_channel\":%u,"
         "\"ip\":\"%u.%u.%u.%u\","
         "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
-        "\"total_run_s\":%lu,\"energy_wh\":%lu}",
+        "\"total_run_s\":%lu,\"energy_wh\":%lu,"
+        "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\"}",
         plant_pump_version(), pp_pump_is_on() ? 1 : 0, pp_we_is_enabled() ? 1 : 0,
         (int)pp_we_state(), (int)pp_we_last_veto(), moist, (unsigned)age,
         (unsigned)pp_we_today_run_s(), (unsigned)pp_we_today_runs(),
@@ -152,7 +163,9 @@ static esp_err_t h_status(httpd_req_t *req)
         (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF),
         ptarget, (unsigned long)prtt, (unsigned long)psent, (unsigned long)plost,
         (unsigned long)pp_pump_total_run_s(),
-        (unsigned long)(((uint64_t)pp_pump_total_run_s() * CONFIG_PLANT_PUMP_POWER_MW) / 3600000ULL));
+        (unsigned long)(((uint64_t)pp_pump_total_run_s() * CONFIG_PLANT_PUMP_POWER_MW) / 3600000ULL),
+        (int)pp_time_source(),
+        (unsigned long)(pp_time_age_s() == UINT32_MAX ? 0 : pp_time_age_s()), localbuf);
 
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, buf, n);
@@ -237,10 +250,12 @@ static esp_err_t h_rules(httpd_req_t *req)
         n += snprintf(buf + n, sizeof(buf) - n,
             "%s{\"enabled\":%u,\"trigger\":%u,\"action\":%u,\"profiles\":%u,"
             "\"every_min\":%u,\"pulse_s\":%u,\"soak_s\":%u,\"max_pulses\":%u,"
-            "\"moist_below\":%u,\"moist_stop\":%u,\"min_gap_min\":%u}",
+            "\"moist_below\":%u,\"moist_stop\":%u,\"min_gap_min\":%u,"
+            "\"tod_min\":%u,\"dow_mask\":%u,\"tod_catchup\":%u}",
             i ? "," : "", r->enabled, r->trigger, r->action, r->profile_mask,
             r->every_min, r->pulse_s, r->soak_s, r->max_pulses,
-            r->moist_below_pct, r->moist_stop_pct, r->min_gap_min);
+            r->moist_below_pct, r->moist_stop_pct, r->min_gap_min,
+            r->tod_min, r->dow_mask, r->tod_catchup_min);
     }
     n += snprintf(buf + n, sizeof(buf) - n, "]}");
 
@@ -275,6 +290,9 @@ static esp_err_t h_rule_put(httpd_req_t *req)
     r.moist_below_pct = (uint8_t)json_int(body, "moist_below",  r.moist_below_pct);
     r.moist_stop_pct  = (uint8_t)json_int(body, "moist_stop",   r.moist_stop_pct);
     r.min_gap_min     = (uint16_t)json_int(body, "min_gap_min", r.min_gap_min);
+    r.tod_min         = (uint16_t)json_int(body, "tod_min",     r.tod_min);
+    r.dow_mask        = (uint8_t)json_int(body, "dow_mask",     r.dow_mask);
+    r.tod_catchup_min = (uint8_t)json_int(body, "tod_catchup",  r.tod_catchup_min);
 
     /* The device validates; the page does not get to store something the engine would choke
      * on. Same authority as the Zigbee rule editor. */

@@ -79,6 +79,34 @@ menu "Plant Pump"
             twelve polls a minute, which makes join and delivery problems observable instead
             of something you wait a minute to see.
 
+    config PLANT_PUMP_TZ
+        string "POSIX timezone string"
+        default "UTC0"
+        help
+            Watering rules are written in LOCAL minutes past midnight, so without this a
+            "06:00" rule fires at 06:00 UTC — the right number on the wrong morning.
+
+            POSIX format, and note the sign is inverted from what you expect: Dubai (UTC+4)
+            is "GST-4", Berlin with DST is "CET-1CEST,M3.5.0,M10.5.0/3", UK is
+            "GMT0BST,M3.5.0/1,M10.5.0". Leave "UTC0" and rules run on UTC.
+
+    config PLANT_PUMP_SNTP_SERVER
+        string "NTP server (DHCP-provided servers are used as well)"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        default "pool.ntp.org"
+        help
+            Only reachable while Wi-Fi is up. The DHCP-provided server is preferred when the
+            router offers one, which on a home network is both faster and works without
+            internet access at all.
+
+    config PLANT_PUMP_TIME_POLL_MIN
+        int "Ask the Zigbee coordinator for the time every N minutes"
+        range 5 1440
+        default 60
+        help
+            SNTP keeps itself honest, but the Zigbee path is a poll: a device that syncs once
+            at boot drifts for as long as it stays up. On the ESP32-H2 this is the ONLY clock.
+
     config PLANT_PUMP_POWER_MW
         int "Rated power of the pump, in milliwatts (0 = unknown)"
         range 0 500000

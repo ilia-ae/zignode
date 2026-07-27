@@ -111,12 +111,29 @@
 #define ATTR_PING_LOSS_PCT    0x0058  /* u8,  RO: packet loss since the link came up, percent      */
 #define ATTR_TOTAL_RUN_S      0x0059  /* u32, RO: lifetime pump-seconds (persisted)                */
 #define ATTR_ENERGY_WH        0x005A  /* u32, RO: runtime x rated power — an ESTIMATE, no sensor   */
+#define ATTR_TIME_SOURCE      0x005B  /* u8,  RO: 0 none, 1 Zigbee coordinator, 2 SNTP            */
+#define ATTR_TIME_AGE_S       0x005C  /* u32, RO: seconds since the last successful sync           */
 
 /* Mirror the engine's live state into the read-only 0xFC00 diagnostics attributes. */
 void pp_zigbee_report_engine(void);
 
-/* Start the Zigbee task (creates endpoints, registers handlers, starts the stack). */
-esp_err_t pp_zigbee_device_start(void);
+/* What the device calls itself on the network, and which OTA images are meant for it. Filled
+ * from plant_pump_config_t so a different product does not have to edit this component — and
+ * more importantly does not accidentally answer to this project's Zigbee2MQTT converter or
+ * accept this project's firmware images. NULL fields fall back to the built-in values. */
+typedef struct {
+    const char *manufacturer;
+    const char *model;
+    const char *sw_build_id;
+    uint16_t    ota_manufacturer;
+    uint16_t    ota_image_type;
+    uint32_t    ota_file_version;
+    uint32_t    channel_mask;
+} pp_zb_identity_t;
+
+/* Start the Zigbee task (creates endpoints, registers handlers, starts the stack).
+ * `id` may be NULL, which means "use the component's own identity". */
+esp_err_t pp_zigbee_device_start(const pp_zb_identity_t *id);
 
 /* True once the device is actually ON a network (rejoined at boot or freshly steered), which
  * is what the OTA health gate waits for before confirming a new image. */

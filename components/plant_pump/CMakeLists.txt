@@ -32,6 +32,7 @@ idf_component_register(
         "src/ota_guard.c"
         "src/wifi_window.c"
         "src/web_ui.c"
+        "src/time_source.c"
     # include/ is the component's PUBLIC API surface — deliberately just plant_pump.h for
     # now (an app needs nothing else to run the firmware; growing a public API later is
     # easy, shrinking one is a breaking change). Everything else is component-private.

@@ -28,16 +28,18 @@ static const char *TAG = "nvs";
 #define CFG_KEY  "pumpcfg"     /* single blob holding the whole pump_settings_t    */
 
 /* The one shared in-RAM snapshot, defined here and referenced everywhere else. */
-pump_settings_t pp_g_settings;
+static pump_settings_t s_settings;
+
+pump_settings_t *pp_settings(void) { return &s_settings; }
 
 /* Serializes persist() so the button task and the Zigbee task can't interleave a
  * blob write. Created in pp_nvs_store_init(). */
 static SemaphoreHandle_t s_save_lock;
 
-/* Fill pp_g_settings from the compile-time defaults (first boot / corrupt / missing). */
+/* Fill s_settings from the compile-time defaults (first boot / corrupt / missing). */
 static void load_defaults(void)
 {
-    pp_g_settings = (pump_settings_t){
+    s_settings = (pump_settings_t){
         .mode              = DEFAULT_PUMP_MODE,
         .max_runtime_s     = DEFAULT_MAX_RUNTIME_S,
         .min_off_time_s    = DEFAULT_MIN_OFF_TIME_S,
@@ -52,7 +54,7 @@ static void load_defaults(void)
     };
 }
 
-/* Write the current pp_g_settings blob and commit. Returns ESP_OK on success. */
+/* Write the current s_settings blob and commit. Returns ESP_OK on success. */
 static esp_err_t persist(void)
 {
     if (s_save_lock) xSemaphoreTake(s_save_lock, portMAX_DELAY);
@@ -65,7 +67,7 @@ static esp_err_t persist(void)
         return err;
     }
 
-    err = nvs_set_blob(h, CFG_KEY, &pp_g_settings, sizeof(pp_g_settings));
+    err = nvs_set_blob(h, CFG_KEY, &s_settings, sizeof(s_settings));
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }
@@ -98,11 +100,11 @@ void pp_pump_settings_load(pump_settings_t *out)
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
     if (err == ESP_OK) {
-        size_t len = sizeof(pp_g_settings);
-        err = nvs_get_blob(h, CFG_KEY, &pp_g_settings, &len);
+        size_t len = sizeof(s_settings);
+        err = nvs_get_blob(h, CFG_KEY, &s_settings, &len);
         nvs_close(h);
 
-        if (err == ESP_OK && len == sizeof(pp_g_settings)) {
+        if (err == ESP_OK && len == sizeof(s_settings)) {
             ESP_LOGI(TAG, "settings loaded from nvs");
         } else {
             /* Missing key, or a size mismatch after a struct-layout change: rebuild
@@ -118,14 +120,14 @@ void pp_pump_settings_load(pump_settings_t *out)
     }
 
     if (out) {
-        *out = pp_g_settings;
+        *out = s_settings;
     }
 }
 
 void pp_pump_settings_save(const pump_settings_t *s)
 {
     if (s) {
-        pp_g_settings = *s;
+        s_settings = *s;
     }
     persist();
 }

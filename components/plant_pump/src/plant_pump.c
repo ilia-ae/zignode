@@ -29,6 +29,7 @@
 #include "event_log.h"
 #include "ota_guard.h"
 #include "wifi_window.h"
+#include "time_source.h"
 #include "pp_notify.h"
 #include "watering_program.h"
 #include "watering_engine.h"
@@ -133,26 +134,26 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
     if (s_cfg.init_nvs) {
         pp_nvs_store_init();
     }
-    pp_pump_settings_load(&pp_g_settings);
+    pp_pump_settings_load(pp_settings());
     ESP_LOGI(TAG, "settings: mode=%s max_runtime=%us auto=%d moisture=%d",
-             pp_g_settings.mode == PUMP_MODE_RELAY ? "relay" :
-                 pp_g_settings.mode == PUMP_MODE_TRANSISTOR ? "transistor" : "both",
-             (unsigned)pp_g_settings.max_runtime_s, pp_g_settings.auto_enabled,
-             pp_g_settings.moisture_enabled);
+             pp_settings()->mode == PUMP_MODE_RELAY ? "relay" :
+                 pp_settings()->mode == PUMP_MODE_TRANSISTOR ? "transistor" : "both",
+             (unsigned)pp_settings()->max_runtime_s, pp_settings()->auto_enabled,
+             pp_settings()->moisture_enabled);
 
     /* 2a. Watering program (the rule engine's data model). On first boot after the
      *     upgrade this migrates the legacy interval settings into rule 0 and leaves it
      *     DISABLED — a fresh or migrated device waters nothing until programmed. */
-    TRY(pp_wp_init(&pp_g_settings), "watering_program");
+    TRY(pp_wp_init(pp_settings()), "watering_program");
 
     /* 2b. Persistent event log — records this boot + reset cause and dumps the stored
      *     history to the console (readable over Zigbee via cluster 0xFC00 attrs 0x000B..). */
     pp_event_log_init();
 
     /* 3. Push settings into the control core. */
-    pp_pump_set_mode(pp_g_settings.mode);
-    pp_pump_set_max_runtime_s(pp_g_settings.max_runtime_s);
-    pp_pump_set_min_off_time_s(pp_g_settings.min_off_time_s);
+    pp_pump_set_mode(pp_settings()->mode);
+    pp_pump_set_max_runtime_s(pp_settings()->max_runtime_s);
+    pp_pump_set_min_off_time_s(pp_settings()->min_off_time_s);
 
     /* 4. Status LED (shows boot / joining while the rest comes up). */
     TRY(pp_status_led_init(), "status_led");
@@ -160,11 +161,11 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
 
     /* 5. Soil-moisture sensor on the Grove pin the active mode doesn't drive. */
 #if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
-    if (pp_g_settings.moisture_enabled) {
-        pp_moisture_set_calibration(pp_g_settings.moist_raw_air, pp_g_settings.moist_raw_water);
+    if (pp_settings()->moisture_enabled) {
+        pp_moisture_set_calibration(pp_settings()->moist_raw_air, pp_settings()->moist_raw_water);
         pp_moisture_set_enabled(true);
         TRY(pp_moisture_init(), "moisture");
-        pp_moisture_on_mode_change(pp_g_settings.mode);
+        pp_moisture_on_mode_change(pp_settings()->mode);
     } else {
         pp_moisture_set_enabled(false);
     }
@@ -176,7 +177,7 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
 #if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
     TRY(pp_we_init(), "watering_engine");
     pp_we_register_state_cb(on_sched_state);
-    pp_we_set_enabled(pp_g_settings.auto_enabled && pp_wp_automation_enabled());
+    pp_we_set_enabled(pp_settings()->auto_enabled && pp_wp_automation_enabled());
 #endif
 
     /* 7. Physical button. */
@@ -197,7 +198,20 @@ esp_err_t plant_pump_start(void)
 {
     /* 9. Bring up the radio LAST. */
     pp_status_led_set(LED_STATE_JOINING);
-    TRY(pp_zigbee_device_start(), "zigbee");
+    const pp_zb_identity_t id = {
+        .manufacturer     = s_cfg.manufacturer,
+        .model            = s_cfg.model,
+        .sw_build_id      = s_cfg.sw_build_id,
+        .ota_manufacturer = s_cfg.ota_manufacturer,
+        .ota_image_type   = s_cfg.ota_image_type,
+        .ota_file_version = s_cfg.ota_file_version,
+        .channel_mask     = s_cfg.zb_channel_mask,
+    };
+    TRY(pp_zigbee_device_start(&id), "zigbee");
+
+    /* 9b. Wall clock. Both providers are armed here: SNTP needs Wi-Fi (started below) and the
+     *     Zigbee poll needs the stack (started above), so this sits between them. */
+    TRY(pp_time_init(), "time");
 
     /* 10. Wi-Fi, if this board has any, AFTER Zigbee — the two share one radio, so the
      * Zigbee stack gets to establish itself first and coexistence is negotiated around it.
