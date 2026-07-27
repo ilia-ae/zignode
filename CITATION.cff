@@ -13,7 +13,7 @@ type: software
 authors:
   - family-names: Arestov
     given-names: Ilia
-    email: razqqm@gmail.com
+    email: code@ilia.ae
 date-released: 2026-07-15
 license: MIT
 repository-code: "https://github.com/ilia-ae/m5nanoh2-plant-pump"

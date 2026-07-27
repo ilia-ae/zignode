@@ -10,10 +10,11 @@ url: "https://github.com/ilia-ae/m5nanoh2-plant-pump"
 repository: "https://github.com/ilia-ae/m5nanoh2-plant-pump.git"
 documentation: "https://github.com/ilia-ae/m5nanoh2-plant-pump/tree/main/docs"
 issues: "https://github.com/ilia-ae/m5nanoh2-plant-pump/issues"
+changelog: "https://github.com/ilia-ae/m5nanoh2-plant-pump/blob/main/components/plant_pump/CHANGELOG.md"
 license: "MIT"
 
 maintainers:
-  - "Ilia Arestov <razqqm@gmail.com>"
+  - "Ilia Arestov <code@ilia.ae>"
 
 tags:
   - zigbee

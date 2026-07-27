@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Copyright (c) 2026 Ilia Arestov -->
+<!-- Copyright (c) 2026 Ilia Arestov <code@ilia.ae> -->
 
 # plant_pump
 
