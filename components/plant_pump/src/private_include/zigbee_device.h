@@ -87,6 +87,14 @@
 #define ATTR_RULE_VALID       0x0041  /* u8,  RO: 0 = ok, else the validator's reason     */
 #define ATTR_RUN_RULE_NOW     0x0042  /* u8,  W : run rule i now (gates still apply); 0xFF = abort */
 
+/* ---- Wi-Fi maintenance window (0x0050..) — ESP32-C6 only ----
+ * On a board without Wi-Fi the attributes still exist so one Z2M converter serves both,
+ * but the state reads 5 (disabled) and writing the window returns UNSUPPORTED. */
+#define ATTR_WIFI_WINDOW      0x0050  /* u16, W : open the window for N minutes; 0 = close now */
+#define ATTR_WIFI_STATE       0x0051  /* u8,  RO: pp_wifi_state_t                              */
+#define ATTR_WIFI_IP4         0x0052  /* u32, RO: IPv4 address, 0 when not connected           */
+#define ATTR_WIFI_LEFT_MIN    0x0053  /* u16, RO: minutes left before it closes itself         */
+
 /* Mirror the engine's live state into the read-only 0xFC00 diagnostics attributes. */
 void pp_zigbee_report_engine(void);
 

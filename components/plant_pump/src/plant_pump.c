@@ -28,6 +28,7 @@
 #include "ir_blaster.h"
 #include "event_log.h"
 #include "ota_guard.h"
+#include "wifi_window.h"
 #include "pp_notify.h"
 #include "watering_program.h"
 #include "watering_engine.h"
@@ -88,6 +89,16 @@ void pp_notify_moisture(int percent)
 void pp_notify_auto(bool enabled)
 {
     pp_zigbee_report_auto(enabled);
+
+    /* Also repaint the LED. Every path that flips the automation master switch — the button's
+     * double-press, an EP11 write from Home Assistant, the engine itself — comes through here,
+     * and until this was added only the *pump* callback ever refreshed the LED. Switching
+     * automation off therefore left the "waiting to water" blip running until the pump next
+     * changed state, which reads as "the device is doing something" when it is idle.
+     * Never overrides a live run: PUMPING wins while the pump is on. */
+    if (!pp_pump_is_on()) {
+        pp_status_led_set(enabled ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
+    }
 }
 
 void pp_request_factory_reset(void)
@@ -187,6 +198,12 @@ esp_err_t plant_pump_start(void)
     /* 9. Bring up the radio LAST. */
     pp_status_led_set(LED_STATE_JOINING);
     TRY(pp_zigbee_device_start(), "zigbee");
+
+    /* 10. Wi-Fi, if this board has any, AFTER Zigbee — the two share one radio, so the
+     * Zigbee stack gets to establish itself first and coexistence is negotiated around it.
+     * This does not switch the radio on: it stays down until a maintenance window is opened
+     * (or immediately, if the build asked for always-on). */
+    TRY(pp_wifi_init(), "wifi");
 
     /* Hand the new-image decision to the health gate rather than confirming here. Reaching
      * the end of init proves almost nothing — a bad image reaches it too — so the gate waits

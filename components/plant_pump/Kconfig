@@ -43,6 +43,55 @@ menu "Plant Pump"
             Adds the ZCL OTA Upgrade cluster (client) to the pump endpoint. Requires
             the dual-slot partition table (ota_0/ota_1) and a Zigbee OTA image server.
 
+    config PLANT_PUMP_ENABLE_WIFI
+        bool "Enable the Wi-Fi maintenance window (ESP32-C6 only)"
+        depends on SOC_WIFI_SUPPORTED
+        default n
+        help
+            Brings up a Wi-Fi station ON REQUEST for a few minutes — for a firmware upload or
+            a quick look at the device over HTTP — and shuts it down again by itself.
+
+            It is not a permanent station on purpose. Espressif's coexistence matrix grades
+            Wi-Fi STA + Zigbee ROUTER (what this device is) as "supported but the performance
+            is unstable", and the 802.15.4 driver gives reception the LOW priority, so Wi-Fi
+            preempts it. A pump whose job is to answer "turn off" should not trade that away
+            for a web page that is reachable at all times.
+
+            The option does not appear on the ESP32-H2 at all: that chip has no Wi-Fi.
+
+    config PLANT_PUMP_WIFI_SSID
+        string "Wi-Fi SSID (fallback — NVS wins)"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        default ""
+        help
+            Used only when NVS has no 'wifi_ssid' key, so credentials can be changed later
+            without reflashing. Set it with menuconfig, not in sdkconfig.defaults: that file
+            is committed, while sdkconfig is gitignored.
+
+    config PLANT_PUMP_WIFI_PASSWORD
+        string "Wi-Fi password (fallback — NVS wins)"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        default ""
+
+    config PLANT_PUMP_WIFI_WINDOW_MAX_MIN
+        int "Longest maintenance window (minutes)"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        range 1 1440
+        default 15
+        help
+            A request for longer than this is clamped. The window is the whole safety story:
+            Zigbee is degraded while it is open, so it should be measured in minutes.
+
+    config PLANT_PUMP_WIFI_ALWAYS_ON
+        bool "Keep Wi-Fi up permanently (NOT recommended)"
+        depends on PLANT_PUMP_ENABLE_WIFI
+        default n
+        help
+            Opens the window at boot and never closes it. Expect Zigbee commands to be missed
+            and reports to be dropped — see the grading in the ENABLE_WIFI help above. If you
+            genuinely need permanent Wi-Fi, the supportable answer is to run Zigbee as an End
+            Device (graded stable with STA) or to use a second chip.
+
     config PLANT_PUMP_OTA_FILE_VERSION
         hex "OTA image file version (monotonic release counter)"
         depends on PLANT_PUMP_ENABLE_OTA

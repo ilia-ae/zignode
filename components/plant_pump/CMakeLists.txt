@@ -30,11 +30,18 @@ idf_component_register(
         "src/ir_blaster.c"
         "src/event_log.c"
         "src/ota_guard.c"
+        "src/wifi_window.c"
     # include/ is the component's PUBLIC API surface — deliberately just plant_pump.h for
     # now (an app needs nothing else to run the firmware; growing a public API later is
     # easy, shrinking one is a breaking change). Everything else is component-private.
     INCLUDE_DIRS      "include"
     PRIV_INCLUDE_DIRS "src/private_include"
     REQUIRES      esp_driver_gpio
+    # esp_wifi/esp_netif/esp_event/esp_coex are listed unconditionally on purpose: component
+    # requirements are resolved during CMake's early expansion, BEFORE Kconfig values exist, so
+    # a `if(CONFIG_...)` here would silently evaluate false and drop the dependency. The Wi-Fi
+    # source compiles to nothing on a build without CONFIG_PLANT_PUMP_ENABLE_WIFI (and the
+    # option cannot even be selected on the H2, which has no SOC_WIFI_SUPPORTED).
     PRIV_REQUIRES esp_timer nvs_flash app_update esp_adc esp_driver_rmt
+                  esp_wifi esp_netif esp_event esp_coex
 )

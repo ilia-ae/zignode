@@ -46,6 +46,8 @@
 #include "esp_timer.h"      /* stall watchdog for a download that stops mid-flight */
 #endif
 
+#include "wifi_window.h"    /* maintenance window; compiles to stubs without Wi-Fi */
+
 static const char *TAG = "zb";
 
 /* Basic-cluster identity — MUST match the Z2M converter's zigbeeModel/vendor.
@@ -212,6 +214,13 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
         u8  = 0;                  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_VALID,       ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
         u8  = 0xFF;               esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RUN_RULE_NOW,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
     }
+
+    /* Wi-Fi maintenance window. Declared on BOTH boards so one converter serves both: on the
+     * H2 the state simply reads PP_WIFI_DISABLED and a write is rejected. */
+    u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_WINDOW,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
+    u8  = (uint8_t)pp_wifi_state();   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_STATE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_IP4,      ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_LEFT_MIN, ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
 
 #if CONFIG_PLANT_PUMP_ENABLE_EVENTLOG
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_COUNT,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
@@ -508,6 +517,9 @@ void pp_zigbee_report_engine(void)
     u16 = pp_we_today_run_s();       esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_TODAY_RUN_S, &u16, false);
     u8 = pp_we_today_runs();         esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_TODAY_RUNS, &u8, false);
     u32 = pp_wp_serial();            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_PROGRAM_SERIAL, &u32, false);
+    u8  = (uint8_t)pp_wifi_state();  esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WIFI_STATE,    &u8,  false);
+    u32 = pp_wifi_ip4();             esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WIFI_IP4,      &u32, false);
+    u16 = pp_wifi_remaining_min();   esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_WIFI_LEFT_MIN, &u16, false);
     esp_zb_lock_release();
 }
 
@@ -655,6 +667,15 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
                 zb_publish_serial();
             }
             return r;
+        }
+        case ATTR_WIFI_WINDOW: {
+            /* Minutes to stay reachable over HTTP; 0 closes it now. The module clamps to the
+             * configured maximum and refuses outright while the pump is running. */
+            uint16_t minutes = *(uint16_t *)val;
+            esp_err_t r = pp_wifi_open(minutes);
+            if (r != ESP_OK) ESP_LOGW(TAG, "wifi window %u min refused: %s",
+                                      (unsigned)minutes, esp_err_to_name(r));
+            return r;                            /* transient command — not persisted */
         }
         case ATTR_RUN_RULE_NOW:
             return pp_we_run_rule_now(*(uint8_t *)val);

@@ -101,6 +101,13 @@ const ATTRS = [
     {prop: 'rule_commit',       id: 0x0040, type: T.U8,  access: 'SET', cat: 'config', min: 0, max: 3, desc: '1 = validate and save the edited rule, 2 = discard the edits, 3 = clear the slot'},
     {prop: 'rule_valid',        id: 0x0041, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Validator verdict for the rule being edited: 0 = ok, non-zero = would be rejected'},
     {prop: 'run_rule_now',      id: 0x0042, type: T.U8,  access: 'SET', cat: 'config', min: 0, max: 255, desc: 'Run rule i once now (every safety gate still applies); 255 = abort the running cycle'},
+
+    // Wi-Fi maintenance window — ESP32-C6 only. The attributes exist on both boards so one
+    // converter serves both; on the H2 the state simply reads 5 (not built in).
+    {prop: 'wifi_window',       id: 0x0050, type: T.U16, access: 'SET', cat: 'config', unit: 'min', min: 0, max: 1440, desc: 'Bring Wi-Fi up for N minutes so the device is reachable over HTTP, then shut it down again; 0 closes it now. Refused while the pump is running, and Zigbee is less reliable while it is open'},
+    {prop: 'wifi_state',        id: 0x0051, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: '0 off, 1 connecting, 2 connected, 3 refused (pump was running), 4 failed, 5 not built in'},
+    {prop: 'wifi_ip4',          id: 0x0052, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', desc: 'IPv4 address as a 32-bit number while the window is open; 0 otherwise'},
+    {prop: 'wifi_window_left',  id: 0x0053, type: T.U16, access: 'STATE_GET', cat: 'diagnostic', unit: 'min', desc: 'Minutes before the window closes itself'},
 ];
 
 const PUMP_MODE_ID = 0x0009;

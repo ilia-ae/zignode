@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Ilia Arestov
+#
+# ESP32-C6 only. ESP-IDF loads sdkconfig.defaults and then sdkconfig.defaults.<target>, so
+# nothing here is even parsed for the H2 build — which matters, because the H2 has no Wi-Fi
+# and CONFIG_PLANT_PUMP_ENABLE_WIFI does not exist there (it depends on SOC_WIFI_SUPPORTED).
+
+# ---- Wi-Fi maintenance window ----
+# Enabling it does NOT switch the radio on: Wi-Fi stays down until a window is opened over
+# Zigbee (0xFC00 attr 0x0050), and closes itself again. See components/plant_pump/src/
+# wifi_window.c for why a permanent station is the wrong trade for a Zigbee router.
+#
+# Measured cost of building it in, on this firmware:
+#     Wi-Fi off   618 240 bytes   (61% of the 1.5 MB slot free)
+#     Wi-Fi on  1 179 120 bytes   (25% free)
+# i.e. ~548 KB. It still leaves room for OTA (the other slot is the same size) and for the
+# web UI, but the headroom is no longer generous — measure again after adding to it.
+CONFIG_PLANT_PUMP_ENABLE_WIFI=y
+
+# Credentials deliberately absent. Set them with `idf.py menuconfig` (Plant Pump -> Wi-Fi),
+# which writes them to sdkconfig — that file is gitignored, this one is committed. The
+# firmware also prefers NVS keys 'wifi_ssid'/'wifi_pass' over whatever is compiled in, so
+# they can be changed later without reflashing.
