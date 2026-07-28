@@ -35,7 +35,7 @@ practice the Zigbee libs ship no 802.15.4 port for non-radio targets. (Verified:
 ## Install
 
 ```bash
-idf.py add-dependency "ilia-ae/plant_pump^1.1.0"
+idf.py add-dependency "ilia-ae/plant_pump^2.0.0"
 ```
 
 ## Use
