@@ -133,6 +133,66 @@ static void row(int r, const char *fmt, ...)
     text_at(0, r, l);
 }
 
+/* Label left, value RIGHT-aligned. Single "label value" strings ran together into a wall of text;
+ * a real column edge is what makes a 21-character line scannable. */
+static void kv(int r, const char *k, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void kv(int r, const char *k, const char *fmt, ...)
+{
+    char v[22];
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(v, sizeof(v), fmt, ap);
+    va_end(ap);
+    text_at(0, r, k);
+    int w = (int)strlen(v) * 6;
+    text_at(W - w > 0 ? W - w : 0, r, v);
+}
+
+/* ---- 2x-scaled text: doubles each glyph bit in both axes, so a glyph spans two pages ---- */
+static uint16_t stretch(uint8_t b)
+{
+    uint16_t o = 0;
+    for (int i = 0; i < 8; i++) if (b & (1u << i)) o |= (uint16_t)3u << (2 * i);
+    return o;
+}
+
+static void put_big(int x, int page, char ch)           /* 10px wide, occupies page and page+1 */
+{
+    if (x < 0 || x + 10 > W || page < 0 || page + 1 >= PAGES) return;
+    const uint8_t *g = FONT[(ch < 0x20 || ch > 0x7F) ? 0 : ch - 0x20];
+    for (int c = 0; c < 5; c++) {
+        uint16_t s = stretch(g[c]);
+        for (int d = 0; d < 2; d++) {                   /* 2x horizontally too */
+            s_fb[page * W + x + c * 2 + d]       = (uint8_t)(s & 0xFF);
+            s_fb[(page + 1) * W + x + c * 2 + d] = (uint8_t)(s >> 8);
+        }
+    }
+}
+
+static void text_big(int x, int page, const char *s)
+{
+    for (; *s && x + 10 <= W; s++, x += 12) put_big(x, page, *s);
+}
+
+static int big_w(const char *s) { return (int)strlen(s) * 12 - 2; }
+
+/* A bar whose fill is a diagonal hatch that crawls with `phase` — the 1bpp equivalent of the web
+ * panel's animated wave, and the cheapest way to say "this is moving right now" on a mono panel.
+ * A static 2px rail marks the empty part so the track is always visible. */
+static void bar(int page, int pct, int phase)
+{
+    uint8_t *p = s_fb + page * W;
+    int fill = pct <= 0 ? 0 : (pct >= 100 ? W : pct * W / 100);
+    for (int x = 0; x < W; x++) {
+        if (x < fill) {
+            unsigned sh = (unsigned)(x + phase) & 7u;
+            uint8_t band = 0x3C;                        /* 4px-tall stripe, rotated per column */
+            p[x] = (uint8_t)((band << sh) | (band >> (8 - sh)));
+        } else {
+            p[x] = 0x18;                                /* empty track */
+        }
+    }
+}
+
 static void dur(char *out, size_t n, uint32_t s)        /* compact "2h13m" / "45s" */
 {
     if      (s >= 86400) snprintf(out, n, "%lud%luh", (unsigned long)(s / 86400), (unsigned long)(s % 86400 / 3600));
@@ -143,64 +203,80 @@ static void dur(char *out, size_t n, uint32_t s)        /* compact "2h13m" / "45
 
 /* ---- pages: each fills rows 1..6; row 0 is the header, row 7 the live clock ---- */
 
-static void page_home(void)
-{
-    if (zn_pump_is_on()) {
-        unsigned el = zn_pump_elapsed_s(), left = zn_pump_remaining_s();
-        row(1, "PUMP %02u:%02u", el / 60, el % 60);
-        row(2, "stops in %us", left);
-    } else {
-        row(1, "Pump off");
-        row(2, "Auto %s", zn_we_is_enabled() ? "ON" : "off");
-    }
-    uint8_t age = 0; zn_msrc_t src = 0;
-    int m = zn_we_effective_moisture(&age, &src);
-    if (m < 0) row(3, "Soil --");
-    else       row(3, "Soil %d%% (%um)", m, age);
+static int s_phase;         /* hatch animation phase, advanced on every 100 ms tick */
 
-    row(4, "Today %us/%u", (unsigned)zn_we_today_run_s(), (unsigned)zn_we_today_runs());
-    char b[12]; dur(b, sizeof(b), zn_pump_total_run_s());
-    row(5, "Life %s", b);
-    row(6, "%s", CONFIG_ZIGNODE_MDNS_HOST);
+/* The pump is the point of the device, so it gets a hero page: a 2x-scaled headline, an animated
+ * progress bar, and only two supporting facts. Everything else lives on the other pages. */
+static void page_pump(void)
+{
+    uint8_t age = 0; zn_msrc_t src = 0;
+    const int m = zn_we_effective_moisture(&age, &src);
+
+    if (zn_pump_is_on()) {
+        const unsigned el = zn_pump_elapsed_s(), left = zn_pump_remaining_s();
+        const unsigned tot = el + left;
+        char t[12];
+        snprintf(t, sizeof(t), "%02u:%02u", el / 60, el % 60);
+        text_big((W - big_w(t)) / 2, 1, t);                 /* rows 1-2: the running time */
+        kv(3, "stops in", "%us", left);
+        bar(4, tot ? (int)(el * 100u / tot) : 0, s_phase);   /* crawls while the pump runs */
+        kv(5, "mode", "%s", zn_we_is_enabled() ? "auto" : "manual");
+    } else {
+        text_big((W - big_w("OFF")) / 2, 1, "OFF");
+        kv(3, "auto", "%s", zn_we_is_enabled() ? "ON" : "off");
+        bar(4, m < 0 ? 0 : m, 0);                            /* idle: the bar shows soil, static */
+        kv(5, "today", "%us/%u", (unsigned)zn_we_today_run_s(), (unsigned)zn_we_today_runs());
+    }
+
+    if (m < 0) kv(6, "soil", "--");
+    else       kv(6, "soil", "%d%% %um", m, age);
 }
 
 static void page_zigbee(void)
 {
-    if (!zn_zigbee_is_joined()) { row(1, "not joined"); row(2, "steering..."); return; }
+    if (!zn_zigbee_is_joined()) {
+        text_big((W - big_w("JOIN")) / 2, 2, "JOIN");
+        kv(5, "state", "steering");
+        return;
+    }
     uint16_t pan = 0, sh = 0; uint8_t ch = 0; uint32_t poll = 0;
     zn_zigbee_netinfo(&pan, &sh, &ch, &poll);
     zn_zb_link_t zl; zn_zigbee_linkinfo(&zl);
 
-    row(1, "joined ch%u", ch);
-    row(2, "PAN %04x", pan);
-    row(3, "addr %04x", sh);
-    if (zl.parent_found) row(4, "up %04x L%u", zl.parent_short, zl.parent_lqi);
-    else                 row(4, "parent --");
-    row(5, "%ddBm L%u", zl.recent_rssi, zl.recent_lqi);
-    if (zl.coord_last_age_s == UINT32_MAX) row(6, "HA never seen");
-    else { char b[12]; dur(b, sizeof(b), zl.coord_last_age_s); row(6, "HA %s ago", b); }
+    kv(1, "channel", "%u", ch);
+    kv(2, "PAN",     "%04x", pan);
+    kv(3, "address", "%04x", sh);
+    if (zl.parent_found) kv(4, "parent", "%04x L%u", zl.parent_short, zl.parent_lqi);
+    else                 kv(4, "parent", "--");
+    kv(5, "signal", "%d dBm", zl.recent_rssi);
+    if (zl.coord_last_age_s == UINT32_MAX) kv(6, "seen by HA", "never");
+    else { char b[12]; dur(b, sizeof(b), zl.coord_last_age_s); kv(6, "seen by HA", "%s", b); }
 }
 
 #if CONFIG_ZIGNODE_ENABLE_WIFI
 static void page_wifi(void)
 {
     uint32_t ip = zn_wifi_ip4();
-    if (!ip) { row(1, "Wi-Fi down"); row(2, "state %d", (int)zn_wifi_state()); return; }
-    row(1, "%u.%u.%u.%u", (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
-        (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF));
-    row(2, "%s.local", CONFIG_ZIGNODE_MDNS_HOST);
+    if (!ip) {
+        text_big((W - big_w("DOWN")) / 2, 2, "DOWN");
+        kv(5, "state", "%d", (int)zn_wifi_state());
+        return;
+    }
+    kv(1, "IP", "%u.%u.%u.%u", (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
+       (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF));
+    text_at(0, 2, CONFIG_ZIGNODE_MDNS_HOST ".local");
     uint32_t rtt = 0, sent = 0, lost = 0;
     zn_wifi_ping_stats(&rtt, &sent, &lost, NULL, 0);
     if (sent) {
-        row(3, "ping %lums", (unsigned long)rtt);
-        row(4, "loss %lu%%", (unsigned long)(100 * lost / sent));
+        kv(3, "ping", "%lu ms", (unsigned long)rtt);
+        kv(4, "loss", "%lu%%", (unsigned long)(100 * lost / sent));
     } else {
-        row(3, "ping --");
+        kv(3, "ping", "--");
     }
     uint16_t left = zn_wifi_remaining_min();
-    if (left) row(5, "window %um", (unsigned)left);
-    else      row(5, "always on");
-    row(6, "ant %s", zn_board_antenna_external() ? "ext" : "int");
+    if (left) kv(5, "window", "%u min", (unsigned)left);
+    else      kv(5, "window", "always on");
+    kv(6, "antenna", "%s", zn_board_antenna_external() ? "external" : "on-board");
 }
 #endif
 
@@ -208,18 +284,19 @@ static void page_system(void)
 {
     char b[12];
     dur(b, sizeof(b), (uint32_t)(esp_timer_get_time() / 1000000));
-    row(1, "up %s", b);
+    kv(1, "uptime", "%s", b);
 
     uint32_t tot = 0, fre = 0, mn = 0, big = 0;
     zn_health_heap(&tot, &fre, &mn, &big);
-    row(2, "heap %luK", (unsigned long)(fre / 1024));
-    row(3, "min  %luK", (unsigned long)(mn / 1024));
+    kv(2, "heap", "%lu K", (unsigned long)(fre / 1024));
+    kv(3, "min heap", "%lu K", (unsigned long)(mn / 1024));
 
     int16_t dc = 0;
-    if (zn_health_temp_dc(&dc)) row(4, "temp %d.%dC", dc / 10, (dc < 0 ? -dc : dc) % 10);
-    else                        row(4, "temp --");
-    row(5, "cpu %u%%", (unsigned)zn_health_cpu_pct());
-    row(6, "events %u", (unsigned)zn_event_log_count());
+    if (zn_health_temp_dc(&dc)) kv(4, "temp", "%d.%d C", dc / 10, (dc < 0 ? -dc : dc) % 10);
+    else                        kv(4, "temp", "--");
+    kv(5, "cpu", "%u%%", (unsigned)zn_health_cpu_pct());
+    dur(b, sizeof(b), zn_pump_total_run_s());
+    kv(6, "pumped", "%s", b);
 }
 
 static void page_clock(void)
@@ -229,22 +306,22 @@ static void page_clock(void)
     static const char *SRC[] = {"none", "Zigbee", "SNTP", "RTC"};
     zn_time_src_t s = zn_time_source();
 
-    if (t.tm_year >= 124) { char d[16]; strftime(d, sizeof(d), "%Y-%m-%d", &t); row(1, "%s", d); }
-    else                  row(1, "no clock");
-    row(2, "src %s", SRC[(int)s <= 3 ? (int)s : 0]);
+    if (t.tm_year >= 124) { char d[16]; strftime(d, sizeof(d), "%Y-%m-%d", &t); kv(1, "date", "%s", d); }
+    else                  kv(1, "date", "no clock");
+    kv(2, "source", "%s", SRC[(int)s <= 3 ? (int)s : 0]);
     char b[12]; dur(b, sizeof(b), zn_time_age_s());
-    row(3, "sync %s ago", b);
+    kv(3, "synced", "%s ago", b);
     uint32_t zb = 0, sn = 0; int32_t off = 0, utc = 0;
     zn_time_stats(&zb, &sn, &off, &utc);
-    row(4, "zb %lu sntp %lu", (unsigned long)zb, (unsigned long)sn);
-    row(5, "drift %+lds", (long)off);
-    row(6, "UTC%+ld", (long)(utc / 3600));
+    kv(4, "zb / sntp", "%lu / %lu", (unsigned long)zb, (unsigned long)sn);
+    kv(5, "drift", "%+ld s", (long)off);
+    kv(6, "UTC", "%+ld", (long)(utc / 3600));
 }
 
 typedef struct { const uint8_t *ic; const char *title; void (*draw)(void); } zn_page_t;
 
 static const zn_page_t PAGES_TBL[] = {
-    { IC_DROP,  "ZigNode", page_home   },
+    { IC_DROP,  "Pump",    page_pump   },
     { IC_BARS,  "Zigbee",  page_zigbee },
 #if CONFIG_ZIGNODE_ENABLE_WIFI
     { IC_WIFI,  "Wi-Fi",   page_wifi   },
@@ -314,8 +391,16 @@ static void tick(void *arg)
         render();
         return;
     }
-    if (++sub >= 10) { sub = 0; render(); }
-    else             render_clock();
+    if (++sub >= 10) { sub = 0; render(); return; }
+
+    render_clock();
+    /* Animate the pump bar between full repaints: one extra 128-byte page (~3 ms) rather than the
+     * whole framebuffer (~25 ms), so a moving bar costs almost nothing on a bus the RTC shares. */
+    if (PAGES_TBL[s_page].draw == page_pump && zn_pump_is_on()) {
+        const unsigned el = zn_pump_elapsed_s(), left = zn_pump_remaining_s(), tot = el + left;
+        bar(4, tot ? (int)(el * 100u / tot) : 0, ++s_phase);
+        flush_page(4);
+    }
 }
 
 /* A state change is more interesting than whatever page is showing — jump to Home and restart
