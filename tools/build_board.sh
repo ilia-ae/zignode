@@ -44,7 +44,12 @@ build_one() {
 
     echo "=== $board${variant:+ [$variant]} (${TARGET[$board]}) -> $bd ==="
     local args=("$@"); [ ${#args[@]} -eq 0 ] && args=(build)
-    idf.py -B "$bd" \
+    # IDF_TARGET is exported as well as passed with -D: idf.py ABORTS when the command line and the
+    # environment disagree, and some callers pre-set it. espressif/esp-idf-ci-action, for instance,
+    # defaults IDF_TARGET=esp32 — which is why a matrix job (one target per job) passed while the
+    # release job, which builds every board in ONE job, failed with "not consistent with target
+    # 'esp32' in the environment". Setting it per invocation makes the script independent of that.
+    IDF_TARGET="${TARGET[$board]}" idf.py -B "$bd" \
         -DIDF_TARGET="${TARGET[$board]}" \
         -DSDKCONFIG="$root/$bd/sdkconfig" \
         -DSDKCONFIG_DEFAULTS="$defaults" \

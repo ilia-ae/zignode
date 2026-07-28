@@ -15,11 +15,20 @@ jobs:
   publish-registry:
     name: publish to ESP Component Registry
     runs-on: ubuntu-latest
+    # Publishing is OPTIONAL: without the token the step is skipped rather than failing, so a
+    # missing optional secret cannot mark an otherwise good release as broken. `secrets` is not
+    # available to a job-level `if`, so it is hoisted into env and tested at the step.
+    env:
+      HAS_REGISTRY_TOKEN: ${{ secrets.IDF_COMPONENT_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Skip notice
+        if: env.HAS_REGISTRY_TOKEN != 'true'
+        run: echo "::warning::IDF_COMPONENT_API_TOKEN is not set — skipping the registry upload."
       # Needs repo secret IDF_COMPONENT_API_TOKEN (Settings -> Secrets and variables -> Actions).
       # The registry generates the component SBOM from the manifest `sbom:` field.
       - name: Upload zignode
+        if: env.HAS_REGISTRY_TOKEN == 'true'
         uses: espressif/upload-components-ci-action@v2
         with:
           name: zignode
