@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="ZigNode — modular ESP32 Zigbee/Wi-Fi node">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0"    stop-color="#0f766e"/>
+      <stop offset="0.55" stop-color="#155e75"/>
+      <stop offset="1"    stop-color="#3730a3"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.15" cy="0.1" r="0.95">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a7f3d0"/>
+      <stop offset="1" stop-color="#34d399"/>
+    </linearGradient>
+    <style>
+      .wm   { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 800; }
+      .sub  { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 600; }
+      .thin { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 500; }
+      .pill { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#glow)"/>
+
+  <!-- ============ motif: a Zigbee mesh node that waters ============ -->
+  <g transform="translate(1010,300)">
+    <g fill="none" stroke="#7dd3fc" stroke-opacity="0.5" stroke-width="4">
+      <line x1="0" y1="0" x2="132" y2="-118"/>
+      <line x1="0" y1="0" x2="143" y2="107"/>
+      <line x1="0" y1="0" x2="-127" y2="110"/>
+      <line x1="0" y1="0" x2="8"  y2="-172"/>
+    </g>
+    <g fill="#7dd3fc" fill-opacity="0.85">
+      <circle cx="132"  cy="-118" r="12"/>
+      <circle cx="143"  cy="107"  r="12"/>
+      <circle cx="-127" cy="110"  r="12"/>
+      <circle cx="8"    cy="-172" r="12"/>
+    </g>
+    <polygon points="96,0 48,-83.1 -48,-83.1 -96,0 -48,83.1 48,83.1"
+             fill="#ffffff" fill-opacity="0.07" stroke="#a5f3fc" stroke-opacity="0.75" stroke-width="4.5"/>
+    <path d="M0,-63 C 41,-8 41,27 0,55 C -41,27 -41,-8 0,-63 Z" fill="url(#drop)"/>
+    <circle cx="-12" cy="8" r="12" fill="#ffffff" fill-opacity="0.55"/>
+  </g>
+
+  <!-- ============ wordmark ============ -->
+  <text x="88" y="268" class="wm" font-size="132" letter-spacing="-4">
+    <tspan fill="#ffffff">Zig</tspan><tspan fill="#6ee7b7">Node</tspan>
+  </text>
+  <text x="93" y="330" class="sub"  font-size="37" fill="#d1fae5">Modular ESP32 · Zigbee / Wi-Fi node</text>
+  <text x="93" y="378" class="thin" font-size="27" fill="#c7d2fe">Safety-first firmware you extend with modules</text>
+
+  <!-- ============ chips ============ -->
+  <g class="pill" font-size="22">
+    <g transform="translate(93,438)">
+      <rect width="152" height="48" rx="24" fill="#ffffff" fill-opacity="0.13" stroke="#a5f3fc" stroke-opacity="0.45"/>
+      <text x="76" y="31" text-anchor="middle" fill="#e0f2fe">ESP32-H2</text>
+    </g>
+    <g transform="translate(259,438)">
+      <rect width="152" height="48" rx="24" fill="#ffffff" fill-opacity="0.13" stroke="#a5f3fc" stroke-opacity="0.45"/>
+      <text x="76" y="31" text-anchor="middle" fill="#e0f2fe">ESP32-C6</text>
+    </g>
+    <g transform="translate(425,438)">
+      <rect width="158" height="48" rx="24" fill="#6ee7b7" fill-opacity="0.18" stroke="#6ee7b7" stroke-opacity="0.65"/>
+      <text x="79" y="31" text-anchor="middle" fill="#d1fae5">Zigbee 3.0</text>
+    </g>
+    <g transform="translate(597,438)">
+      <rect width="228" height="48" rx="24" fill="#ffffff" fill-opacity="0.13" stroke="#a5f3fc" stroke-opacity="0.45"/>
+      <text x="114" y="31" text-anchor="middle" fill="#e0f2fe">Home Assistant</text>
+    </g>
+  </g>
+
+  <!-- ============ footer ============ -->
+  <text x="93" y="556" class="thin" font-size="24" fill="#a5b4fc" letter-spacing="0.4">
+    github.com/ilia-ae/zignode  ·  ESP-IDF v5.4.4  ·  MIT
+  </text>
+</svg>

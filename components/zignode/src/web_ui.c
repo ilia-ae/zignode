@@ -18,6 +18,7 @@ static const char *TAG = "web";
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <time.h>
 
 #include "freertos/FreeRTOS.h"
@@ -28,6 +29,7 @@ static const char *TAG = "web";
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "mbedtls/base64.h"
+#include "mbedtls/sha256.h"
 #include "nvs.h"
 
 #include "pump_control.h"
@@ -158,9 +160,17 @@ static esp_err_t h_status(httpd_req_t *req)
     uint32_t hp_total = 0, hp_free = 0, hp_min = 0, hp_big = 0;
     zn_health_heap(&hp_total, &hp_free, &hp_min, &hp_big);
 
-    char buf[2560];
+    /* Running-image identity: the ELF SHA-256 pins the EXACT build that is executing, which a
+     * version string cannot (two builds of "2.0.0" differ). 16 hex chars is plenty to compare
+     * against `idf.py build` output or the hash printed by the OTA upload. */
+    char elf_sha[17] = {0};
+    esp_app_get_elf_sha256(elf_sha, sizeof(elf_sha));
+    const esp_app_desc_t *appd = esp_app_get_description();
+
+    char buf[2688];
     int n = snprintf(buf, sizeof(buf),
-        "{\"version\":\"%s\",\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
+        "{\"version\":\"%s\",\"app_sha\":\"%s\",\"idf_ver\":\"%s\","
+        "\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
         "\"moisture\":%d,\"moisture_age\":%u,\"moisture_src\":%d,"
         "\"pump_elapsed\":%u,\"pump_left\":%u,"
         "\"today_s\":%u,\"runs\":%u,\"serial\":%lu,\"flags\":%u,"
@@ -184,7 +194,8 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"ping_avg\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
         "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\",\"utc_offset\":%ld,"
         "\"time_zb_syncs\":%lu,\"time_sntp_syncs\":%lu,\"time_offset\":%ld}",
-        zignode_version(), zn_pump_is_on() ? 1 : 0, zn_we_is_enabled() ? 1 : 0,
+        zignode_version(), elf_sha, appd ? appd->idf_ver : "?",
+        zn_pump_is_on() ? 1 : 0, zn_we_is_enabled() ? 1 : 0,
         (int)zn_we_state(), (int)zn_we_last_veto(), moist, (unsigned)age, (int)src,
         (unsigned)zn_pump_elapsed_s(), (unsigned)zn_pump_remaining_s(),
         (unsigned)zn_we_today_run_s(), (unsigned)zn_we_today_runs(),
@@ -483,6 +494,26 @@ static esp_err_t h_ota(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no image");
     }
 
+    /* ---- end-to-end integrity ---------------------------------------------------------------
+     * esp_ota_end() validates the ESP-IDF image structure and its appended SHA-256, so a plainly
+     * CORRUPT image is already rejected. What that cannot catch is "a valid image, but not the
+     * one you meant to send" — a truncated upload that still parses, a stale binary, or a
+     * substituted one (the panel's auth is optional, and anyone on the LAN can reach it).
+     * So we hash every byte we accept and, when the client declares the digest up front via
+     * X-SHA-256, refuse to commit anything that does not match. Wi-Fi shares a single radio
+     * with 802.15.4 on this hardware, which makes a megabyte-long upload precisely where a
+     * silent truncation would show up. */
+    char want[80] = {0};
+    const bool have_want =
+        httpd_req_get_hdr_value_str(req, "X-SHA-256", want, sizeof(want)) == ESP_OK;
+    if (have_want) {
+        for (char *p = want; *p; p++) *p = (char)tolower((unsigned char)*p);
+        if (strlen(want) != 64) {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                       "X-SHA-256 must be 64 hex characters");
+        }
+    }
+
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (!part) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
 
@@ -490,9 +521,14 @@ static esp_err_t h_ota(httpd_req_t *req)
     esp_err_t err = esp_ota_begin(part, req->content_len, &h);
     if (err != ESP_OK) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota_begin");
 
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    mbedtls_sha256_starts(&sha, 0);        /* 0 = SHA-256 (not SHA-224) */
+
     zn_pump_inhibit(true, "web ota");
     zn_event_log_add(EVT_OTA, ZN_OTA_EVT_START);
-    ESP_LOGW(TAG, "OTA upload -> %s, %d bytes (pump locked)", part->label, req->content_len);
+    ESP_LOGW(TAG, "OTA upload -> %s, %d bytes (pump locked)%s", part->label, req->content_len,
+             have_want ? ", digest declared" : "");
 
     static char chunk[OTA_CHUNK];          /* static: 2 KB does not belong on the httpd stack */
     int left = req->content_len;
@@ -500,10 +536,29 @@ static esp_err_t h_ota(httpd_req_t *req)
         int got = httpd_req_recv(req, chunk, (left < OTA_CHUNK) ? left : OTA_CHUNK);
         if (got == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (got <= 0) { err = ESP_FAIL; break; }
+        mbedtls_sha256_update(&sha, (const unsigned char *)chunk, (size_t)got);
         err = esp_ota_write(h, chunk, got);
         if (err != ESP_OK) break;
         left -= got;
     }
+
+    unsigned char digest[32];
+    char got_hex[65] = {0};
+    mbedtls_sha256_finish(&sha, digest);
+    mbedtls_sha256_free(&sha);
+    for (int i = 0; i < 32; i++) snprintf(got_hex + i * 2, 3, "%02x", digest[i]);
+
+    /* Gate BEFORE esp_ota_end()/set_boot_partition, so a mismatch never becomes bootable. */
+    if (err == ESP_OK && have_want && strcmp(got_hex, want) != 0) {
+        ESP_LOGE(TAG, "OTA integrity FAILED — got %s, declared %s", got_hex, want);
+        esp_ota_abort(h);
+        zn_event_log_add(EVT_OTA, ZN_OTA_EVT_ABORTED);
+        zn_pump_inhibit(false, "web ota");
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req,
+            "integrity check failed — digest mismatch, nothing was committed");
+    }
+    ESP_LOGW(TAG, "OTA upload sha256 %s%s", got_hex, have_want ? " (declared digest matches)" : "");
 
     if (err == ESP_OK) err = esp_ota_end(h);
     else               esp_ota_abort(h);
@@ -518,8 +573,14 @@ static esp_err_t h_ota(httpd_req_t *req)
     }
 
     zn_event_log_add(EVT_OTA, ZN_OTA_EVT_APPLYING);
-    httpd_resp_sendstr(req, "written — rebooting into the new image, it must pass the health "
-                            "gate or it will be rolled back");
+    {   /* echo the digest we actually stored: it is how you confirm, after the reboot, that the
+         * running image is the file you built (compare with the app_sha in /api/status). */
+        char ok[160];
+        snprintf(ok, sizeof(ok),
+                 "written, sha256 %.16s%s — rebooting; the image must pass the health gate "
+                 "or it will be rolled back", got_hex, have_want ? " (verified)" : "");
+        httpd_resp_sendstr(req, ok);
+    }
     zn_pump_set(false);                    /* belt and braces before the reboot */
     ESP_LOGW(TAG, "OTA written — rebooting into %s", part->label);
     vTaskDelay(pdMS_TO_TICKS(400));        /* let the response actually leave */

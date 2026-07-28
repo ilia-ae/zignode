@@ -10,6 +10,17 @@ Modular architecture: a shared core plus peripheral modules compiled in per-boar
 selection decoupled from the chip target**. Adds the Seeed XIAO ESP32-C6 Expansion Base. The
 M5NanoH2 and bare XIAO-C6 behave exactly as before.
 
+### Added
+- **Firmware integrity checking on the Wi-Fi OTA path.** The panel hashes the `.bin` in the browser
+  and declares it via an `X-SHA-256` header; the device hashes every byte it accepts and **aborts
+  before `esp_ota_end()`/`esp_ota_set_boot_partition()`** on a mismatch, so a mismatched image can
+  never become bootable. The digest is logged and echoed in the HTTP response regardless. Note that
+  `crypto.subtle` needs a secure context, so over plain HTTP the browser cannot compute it — pass
+  the header yourself (`curl -H "X-SHA-256: $(shasum -a 256 …)"`) for an enforced check.
+- **Runtime image attestation** — `GET /api/status` now reports `app_sha` (the running image's ELF
+  SHA-256) and `idf_ver`, surfaced in the panel as *Running image*. A version string cannot tell two
+  builds of "2.0.0" apart; the hash can. See [SECURITY.md](../../SECURITY.md#firmware-integrity).
+
 ### Changed
 - **Project renamed `plant_pump` → `zignode`** to match its broader scope — a modular Zigbee/Wi-Fi
   *node*, not only a plant-watering pump (the pump is now its flagship module). *Breaking:* the

@@ -5,18 +5,40 @@ Copyright (c) 2026 Ilia Arestov
 
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="ZigNode — modular ESP32 Zigbee/Wi-Fi node" width="840">
+<img src="docs/assets/banner.png" alt="ZigNode — modular ESP32 Zigbee/Wi-Fi node" width="840">
 
-[![CI](https://github.com/ilia-ae/zignode/actions/workflows/ci.yml/badge.svg)](https://github.com/ilia-ae/zignode/actions/workflows/ci.yml)
-[![ESP Component Registry](https://components.espressif.com/components/ilia-ae/zignode/badge.svg)](https://components.espressif.com/components/ilia-ae/zignode)
-[![firmware 2.0.0](https://img.shields.io/badge/firmware-2.0.0-6e56cf)](CHANGELOG.md)
-[![ESP-IDF v5.4.4](https://img.shields.io/badge/ESP--IDF-v5.4.4-E7352C?logo=espressif&logoColor=white)](https://docs.espressif.com/projects/esp-idf/en/v5.4.4/)
-[![ESP32 H2 | C6](https://img.shields.io/badge/ESP32-H2%20%7C%20C6-15161A?logo=espressif&logoColor=white)](#supported-boards)
-[![Zigbee 3.0](https://img.shields.io/badge/Zigbee-3.0-EB1C24)](docs/ZIGBEE.md)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-integrated-41BDF5?logo=homeassistant&logoColor=white)](docs/home-assistant)
-[![Zigbee2MQTT](https://img.shields.io/badge/Zigbee2MQTT-converter-FF6D00)](docs/zigbee2mqtt)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
+[![CI](https://img.shields.io/github/actions/workflow/status/ilia-ae/zignode/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/ilia-ae/zignode/actions/workflows/ci.yml)
+[![firmware](https://img.shields.io/badge/firmware-2.0.0-6e56cf?style=flat-square)](components/zignode/CHANGELOG.md)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.4.4-E7352C?style=flat-square&logo=espressif&logoColor=white)](https://docs.espressif.com/projects/esp-idf/en/v5.4.4/)
+[![license](https://img.shields.io/badge/license-MIT-yellow?style=flat-square&logo=opensourceinitiative&logoColor=white)](LICENSE)
+[![SemVer](https://img.shields.io/badge/SemVer-2.0.0-303030?style=flat-square)](https://semver.org/)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](CONTRIBUTING.md)
+
+[![ESP32-C6](https://img.shields.io/badge/ESP32--C6-supported-E7352C?style=flat-square&logo=espressif&logoColor=white)](#supported-boards)
+[![ESP32-H2](https://img.shields.io/badge/ESP32--H2-supported-E7352C?style=flat-square&logo=espressif&logoColor=white)](#supported-boards)
+[![RISC-V](https://img.shields.io/badge/RISC--V-32--bit-283272?style=flat-square&logo=riscv&logoColor=white)](#supported-boards)
+[![C](https://img.shields.io/badge/C-C11-A8B9CC?style=flat-square&logo=c&logoColor=white)](components/zignode/src)
+[![CMake](https://img.shields.io/badge/CMake-build-064F8C?style=flat-square&logo=cmake&logoColor=white)](CMakeLists.txt)
+
+[![Zigbee 3.0](https://img.shields.io/badge/Zigbee-3.0-EB0443?style=flat-square&logo=zigbee&logoColor=white)](docs/ZIGBEE.md)
+[![802.15.4](https://img.shields.io/badge/IEEE-802.15.4-0F4C81?style=flat-square)](docs/ZIGBEE.md)
+[![Wi-Fi 6](https://img.shields.io/badge/Wi--Fi_6-802.11ax_STA_·_C6-0A84FF?style=flat-square)](#radios--protocols)
+[![coexistence](https://img.shields.io/badge/coexistence-Wi--Fi_+_802.15.4-0A84FF?style=flat-square)](#radios--protocols)
+[![OTA](https://img.shields.io/badge/OTA-Zigbee_+_Wi--Fi_·_rollback-2ea043?style=flat-square)](docs/OTA.md)
+[![mDNS](https://img.shields.io/badge/mDNS-zignode.local-7c3aed?style=flat-square)](#radios--protocols)
+[![SNTP](https://img.shields.io/badge/clock-Zigbee_·_SNTP_·_RTC-546e7a?style=flat-square)](#️-three-time-sources)
+
+[![BLE 5.3](https://img.shields.io/badge/BLE_5.3-hardware--ready-9AA0A6?style=flat-square&logo=bluetooth&logoColor=white)](#radios--protocols)
+[![Thread](https://img.shields.io/badge/Thread_1.3-hardware--ready-9AA0A6?style=flat-square)](#radios--protocols)
+[![Matter](https://img.shields.io/badge/Matter-roadmap-9AA0A6?style=flat-square)](docs/MATTER.md)
+
+[![Home Assistant](https://img.shields.io/badge/Home_Assistant-integrated-41BDF5?style=flat-square&logo=homeassistant&logoColor=white)](docs/home-assistant)
+[![Zigbee2MQTT](https://img.shields.io/badge/Zigbee2MQTT-converter-FF6D00?style=flat-square&logo=zigbee2mqtt&logoColor=white)](docs/zigbee2mqtt)
+[![host tests](https://img.shields.io/badge/host_tests-passing-2ea043?style=flat-square)](test/host)
+[![pre-commit](https://img.shields.io/badge/pre--commit-configured-FAB040?style=flat-square&logo=precommit&logoColor=black)](.pre-commit-config.yaml)
+[![signed commits](https://img.shields.io/badge/commits-GPG_signed-0093DD?style=flat-square&logo=gnuprivacyguard&logoColor=white)](https://github.com/ilia-ae/zignode/commits/main)
+[![OpenTimestamps](https://img.shields.io/badge/authorship-OpenTimestamps-F7931A?style=flat-square&logo=bitcoin&logoColor=white)](CITATION.cff.ots)
+[![Contributor Covenant](https://img.shields.io/badge/Contributor_Covenant-2.1-5e0d73?style=flat-square)](CODE_OF_CONDUCT.md)
 
 <strong>A modular ESP32 Zigbee/Wi-Fi node — safety-first firmware you extend with modules.</strong><br>
 Its flagship module drives a DC pump (MOSFET) or a mains pump (opto-relay) and auto-waters from a
@@ -43,13 +65,46 @@ The pump is just one module; the core runs on multiple boards, peripherals compi
 
 | Board | Chip | Extras | Build |
 |:--|:--|:--|:--|
-| <img src="docs/assets/device-icon.png" width="22" valign="middle"> **M5Stack NanoH2** | ESP32-H2 | Zigbee-only, moisture ADC, IR | `tools/build_board.sh m5nanoh2` |
-| <img src="docs/assets/device-icon-c6.png" width="22" valign="middle"> **Seeed XIAO ESP32-C6** | ESP32-C6 | + Wi-Fi + web panel + mDNS | `tools/build_board.sh xiao_c6` |
-| <img src="docs/assets/device-icon-c6.png" width="22" valign="middle"> **XIAO C6 + Expansion Base** | ESP32-C6 | + OLED, buzzer, RTC, microSD log | `tools/build_board.sh xiao_c6_exp` |
+| <img src="docs/assets/device-icon-h2.png" width="26" valign="middle"> **M5Stack NanoH2** | ESP32-H2 | Zigbee-only, moisture ADC, IR | `tools/build_board.sh m5nanoh2` |
+| <img src="docs/assets/device-icon-c6.png" width="26" valign="middle"> **Seeed XIAO ESP32-C6** | ESP32-C6 | + Wi-Fi + web panel + mDNS | `tools/build_board.sh xiao_c6` |
+| <img src="docs/assets/device-icon-c6exp.png" width="26" valign="middle"> **XIAO C6 + Expansion Base** | ESP32-C6 | + OLED, buzzer, RTC, microSD log | `tools/build_board.sh xiao_c6_exp` |
 
 Board selection is a Kconfig `choice` (decoupled from the chip), and each board takes an optional
 `:release`/`:beta`/`:debug` channel. See **[docs/BOARDS.md](docs/BOARDS.md)** for the capability
 matrix + pin maps and **[docs/MODULES.md](docs/MODULES.md)** for how a peripheral module plugs in.
+
+## What else you need
+
+The board alone is not a system — ZigNode is a Zigbee **device**, so it needs a network to join and
+something to talk to.
+
+| | Required? | Notes |
+|:--|:--|:--|
+| **A Zigbee 3.0 coordinator** | **Yes** | Any standard stick — SONOFF ZBDongle-E/P, UZG-01, ConBee II/III, TI CC2652. Developed and tested against a **UZG-01** (zstack). |
+| **Zigbee2MQTT** + an **MQTT broker** | **Yes** *(this path)* | Z2M is the supported integration. It needs a broker — **Mosquitto** is the usual choice (the HA "Mosquitto broker" add-on works). Install the external converter from **[docs/zigbee2mqtt/](docs/zigbee2mqtt)**. |
+| *or* **Home Assistant ZHA** | *alternative* | ZHA needs **no MQTT broker**, and standard entities (pump on/off, soil humidity) work out of the box — but the `0xFC00` config cluster needs a **ZHA quirk that this project does not ship**, so tuning/rules would be unavailable. **Z2M is recommended.** |
+| **Home Assistant** | Optional | Not required to run, but it's where the automations and the ready-made watering blueprint live → **[docs/home-assistant/](docs/home-assistant)**. |
+| **Pump + driver electronics** | **Yes** | A DC pump with a logic-level N-MOSFET, **or** a mains pump with an **opto-isolated relay board**, plus a PSU, a flyback diode and the pull-up/pull-down resistors. **Read [Safety](#safety) before wiring.** |
+| **Soil moisture sensor** | Optional | An analog capacitive probe on the free Grove pin (H2), or **separate Zigbee soil sensors** bound directly to the node (cluster `0x0408`). |
+| **Wi-Fi network** | Optional, C6 only | Only for the web panel / SNTP / Wi-Fi OTA. Zigbee works without it. |
+| **ESP-IDF v5.4.1+** | To build | Only if you build from source. **≥5.4.1 is mandatory** on ESP32-H2 v1.2/ECO5 silicon — see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). |
+
+## Radios & protocols
+
+The ESP32-C6 is a multi-protocol radio, so it's worth being explicit about **what the silicon can do
+versus what this firmware actually implements**:
+
+| Protocol | ESP32-H2<br><sub>M5Stack NanoH2</sub> | ESP32-C6<br><sub>XIAO / XIAO + Base</sub> | Status in ZigNode |
+|:--|:--:|:--:|:--|
+| **Zigbee 3.0** | ✅ Router (ZCZR) | ✅ End Device (non-sleepy) | **Shipped** — classic `esp_zb_*` API on `esp-zigbee-lib` 1.6.8: BDB steering on a pinned channel, min-join-LQI gate, multi-endpoint model + the `0xFC00` config cluster. |
+| **IEEE 802.15.4** | ✅ native radio | ✅ native radio | **Shipped**, owned by the Zigbee stack. Called directly only for RSSI/LQI link telemetry — no raw 802.15.4 networking. |
+| **Zigbee OTA** `0x0019` | ✅ client on EP10 | ✅ client on EP10 | **Shipped** — dual-slot images + bootloader rollback behind a health gate. |
+| **Wi-Fi 6** — 802.11ax (HE) | — no Wi-Fi silicon | ✅ STA | **Shipped on C6** — `SOC_WIFI_HE_SUPPORT` is on and the HE trigger-based TX queues are compiled in, so the station associates in **802.11ax** with a Wi-Fi 6 AP and falls back to 802.11 b/g/n otherwise. The panel reports the negotiated PHY. Station mode is brought up *after* Zigbee joins and coexists with 802.15.4: web panel, mDNS, SNTP, ICMP link monitor, HTTP firmware upload. Not done: explicit **iTWT** power-save tuning. No SoftAP, no ESP-NOW, no TLS. |
+| **Bluetooth LE 5.3** | ⚪ hardware-ready | ⚪ hardware-ready | **Not implemented** — the controller is compiled out of both shipped builds. |
+| **Thread 1.3** | ⚪ hardware-ready | ⚪ hardware-ready | **Not implemented** — the single 802.15.4 PHY is exclusively owned by Zigbee, so Thread is mutually exclusive with it. |
+| **Matter** | ⚪ over Thread | ⚪ over Wi-Fi or Thread | **Roadmap only** — [docs/MATTER.md](docs/MATTER.md) describes a *separate* `esp-matter` binary; nothing Matter is in the default build. |
+
+<sub>✅ shipped in this firmware · ⚪ hardware-ready — the silicon supports it, ZigNode does not implement it · — not present in the silicon</sub>
 
 ## Hardware — reference board (M5Stack NanoH2)
 
@@ -116,6 +171,10 @@ bridge). Pin map verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`.
 
 ### 🛜 Wi-Fi & the web panel &nbsp;<sub>(ESP32-C6)</sub>
 
+The C6 is a **Wi-Fi 6 (802.11ax)** part and the station uses it — associating in 11ax with a Wi-Fi 6
+AP, falling back to b/g/n otherwise, and reporting the negotiated PHY in the panel. Wi-Fi comes up
+*after* Zigbee joins, and the two share one radio (see the coexistence readout below).
+
 A self-hosted panel at **`http://zignode.local/`** (mDNS), open as a **self-closing maintenance
 window** by default or permanently on, with optional HTTP Basic auth — **12 REST endpoints**
 across **7 sections**:
@@ -139,6 +198,10 @@ across **7 sections**:
 - **Zigbee OTA** — dual-slot (`ota_0`/`ota_1`) updates from the coordinator.
 - **Wi-Fi OTA** — drop a `.bin` into the panel; it is **streamed straight into the inactive
   slot with the pump locked for the duration** of the flash, then the boot partition is switched.
+- **Integrity-checked** — the panel hashes the `.bin` in the browser and declares it via
+  `X-SHA-256`; the device hashes every byte it accepts and **aborts before the image can become
+  bootable** on any mismatch. `GET /api/status` reports the running image's **ELF SHA-256**, so you
+  can confirm exactly which build is executing — a version string can't tell two "2.0.0"s apart.
 - **Health-gated rollback** — a new image must prove itself or the bootloader **rolls back** to
   the previous one, so a bad update can't leave a pump controller bricked.
 
