@@ -84,7 +84,7 @@ static void zcl_str(char *dst, size_t cap, const char *s, const char *builtin)
 #endif
 /* swBuildId (Basic 0x4000) = Home Assistant / Z2M "Firmware version". ZCL char string:
  * first byte is the length. Bump this on each release. */
-#define ZB_SW_BUILD_ID "\x05" "1.1.0"                 /* len 5  */
+#define ZB_SW_BUILD_ID "\x05" "2.0.0"                 /* len 5  */
 
 #define HA_ON_OFF_OUTPUT_DEVICE_ID  ESP_ZB_HA_ON_OFF_OUTPUT_DEVICE_ID
 #define HUMIDITY_SENSOR_DEVICE_ID   0x0307            /* generic sensor device id (Z2M binds by cluster) */

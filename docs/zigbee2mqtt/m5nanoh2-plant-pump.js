@@ -370,4 +370,18 @@ const definitionC6 = {
     meta: {multiEndpoint: true},
 };
 
-module.exports = [definitionH2, definitionC6];
+// Same C6 silicon on the Seeed Expansion Base (OLED / buzzer / PCF8563 RTC / microSD). A DISTINCT
+// zigbeeModel + OTA image type (0x1013) so Z2M and the OTA server never hand a C6Exp image to a
+// bare C6. Behaviour over Zigbee is identical — the extra peripherals are local — so it reuses
+// commonExtend unchanged.
+const definitionC6Exp = {
+    zigbeeModel: ['PlantPump.C6Exp'],
+    model: 'PlantPump-C6Exp',
+    vendor: 'ilia-ae',
+    description: 'Seeed XIAO ESP32-C6 + Expansion Base Zigbee plant pump (OLED, buzzer, RTC, SD log)',
+    extend: commonExtend,
+    ota: true,
+    meta: {multiEndpoint: true},
+};
+
+module.exports = [definitionH2, definitionC6, definitionC6Exp];

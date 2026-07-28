@@ -40,7 +40,7 @@
  * renamed to "plant_pump" in the dedicated rename step. */
 static const char *TAG = "app";
 
-#define PLANT_PUMP_VERSION_STR "1.1.0"
+#define PLANT_PUMP_VERSION_STR "2.0.0"
 
 static plant_pump_config_t s_cfg;
 

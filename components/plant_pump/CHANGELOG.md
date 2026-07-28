@@ -4,6 +4,32 @@ All notable changes to the `plant_pump` component are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] — unreleased
+
+Modular architecture: a shared core plus peripheral modules compiled in per-board, and **board
+selection decoupled from the chip target**. Adds the Seeed XIAO ESP32-C6 Expansion Base. The
+M5NanoH2 and bare XIAO-C6 behave exactly as before.
+
+### Changed
+- **Board is a Kconfig `choice` (`PLANT_PUMP_BOARD`), not the chip `#if`** — one chip can host more
+  than one board. Defaults track the target. *Breaking:* a build that relied on the target `#if`
+  should now select a board (menuconfig or a `boards/*.defaults` profile).
+- **Module registry + event broadcast** replaces the hand-wired fan-out in `plant_pump.c`: each
+  module is a `pp_module_t` in one explicit, ordered, `#if`-guarded array, and a single event
+  (`pp_broadcast`) reaches every subscriber. Adding a peripheral is a file + descriptor + one line,
+  never a core edit. Init order (pump parked first, radio last) is preserved and host-tested.
+
+### Added
+- **XIAO C6 + Expansion Base** board (`PlantPump.C6Exp`, OTA image type `0x1013`), with:
+  **OLED** status screen (in-tree SSD1306 + 5×7 font), **buzzer** cues, **PCF8563 RTC** as a third
+  time source (seeds the clock at cold boot; SNTP/Zigbee written back to the coin cell), and
+  **microSD logging** of pump runs — RAM-buffered, batched fsync, daily files rolled + pruned, so
+  internal flash is never touched. SD is off by default (its SPI pins overlap the pump; enable with
+  the `PLANT_PUMP_PIN_*_GPIO` overrides — see docs/BOARDS.md).
+- `tools/build_board.sh` + `boards/*.defaults`, host unit tests (`test/host/`), and
+  `docs/BOARDS.md` + `docs/MODULES.md`.
+- Clickable mDNS link in the web Zigbee panel.
+
 ## [1.1.0] — 2026-07-27
 
 Second board, a real automation engine, and a private update path. The H2
