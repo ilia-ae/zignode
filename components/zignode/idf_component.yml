@@ -54,7 +54,7 @@ dependencies:
   espressif/esp-zigbee-lib: "~1.6.0"
   espressif/esp-zboss-lib: "~1.6.0"
   espressif/led_strip: "^2.5.0"
-  # mDNS (plantpump.local) is used only by the C6 Wi-Fi build; gate it on the target so an
+  # mDNS (zignode.local) is used only by the C6 Wi-Fi build; gate it on the target so an
   # H2-only consumer never downloads it. Matches the per-target REQUIRES in CMakeLists.txt.
   espressif/mdns:
     version: "^1.2.0"

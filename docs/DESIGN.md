@@ -202,7 +202,7 @@ Everything below is component-private; `include/zignode.h` is the whole public A
 | `zigbee_device.c` | Stack init, endpoints/clusters, the 0xFC00 surface including the staged rule editor, reporting, OTA client + pump interlock. |
 | `ota_guard.c` | Decides whether a freshly installed image keeps running: confirms only once the pump is parked and Zigbee has joined, with a fallback for an offline coordinator. |
 | `time_source.c` | The wall clock, from SNTP (C6, Wi-Fi), the Zigbee coordinator's Time cluster (both boards), or the **PCF8563 RTC** (Expansion Base). Precedence SNTP > Zigbee > RTC; probes the coordinator until it answers; with no source, time-of-day rules refuse rather than approximate. |
-| `wifi_window.c` | Wi-Fi as a self-closing maintenance window, or permanently on when configured (mDNS `plantpump.local`) — see docs/ZIGBEE.md §0 for what that costs Zigbee. |
+| `wifi_window.c` | Wi-Fi as a self-closing maintenance window, or permanently on when configured (mDNS `zignode.local`) — see docs/ZIGBEE.md §0 for what that costs Zigbee. |
 | `web_ui.c` / `src/web/index.html` | The device's own control panel over HTTP: status, pump + live timer, the rule editor, the event log, Zigbee/Wi-Fi/coexistence diagnostics, firmware upload. HTML is gzipped + embedded at build time. |
 | `ir_blaster.c` | NEC transmit over RMT (M5NanoH2 only; on the C6 that GPIO is the RF switch). |
 | `oled.c` | SSD1306 128×64 status screen (Expansion Base): in-tree driver + 5×7 font, repainted on events + a 1 s timer. |

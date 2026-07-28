@@ -20,7 +20,7 @@ static const char *TAG = "wifi";
 #include "esp_wifi.h"
 #include "esp_netif.h"
 #include "esp_event.h"
-#include "mdns.h"          /* plantpump.local — find the panel by name, not by DHCP IP */
+#include "mdns.h"          /* zignode.local — find the panel by name, not by DHCP IP */
 #include "esp_coexist.h"
 #include "nvs.h"
 #include "ping/ping_sock.h"
@@ -183,7 +183,7 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     }
 }
 
-/* Advertise plantpump.local (+ _http._tcp) once we have an address, so the panel is reachable
+/* Advertise zignode.local (+ _http._tcp) once we have an address, so the panel is reachable
  * by name whatever DHCP hands out — the fix for "which IP is it on today". Idempotent: mDNS
  * survives reconnects, so this runs a single time. */
 static void mdns_start_once(void)

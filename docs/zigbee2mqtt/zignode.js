@@ -288,7 +288,7 @@ configExposes.push(
 );
 
 // ---- the plain-custom-cluster part as a self-contained modernExtend ----
-const plantPumpConfig = {
+const zignodeConfig = {
     isModernExtend: true,
     fromZigbee: [fzPumpConfig, fzPumpConfigStr],
     toZigbee: [...tzPumpConfig, tzRuleWrite],
@@ -339,7 +339,7 @@ const commonExtend = [
     m.humidity({endpointNames: ['soil']}),
     m.identify(),
     // custom 0xFC00 config cluster (numeric-id matching — see note at top)
-    plantPumpConfig,
+    zignodeConfig,
 ];
 
 // `ota: true` is what makes Z2M report supports_ota and show the update button — it is a

@@ -175,7 +175,7 @@ menu "ZigNode"
     config ZIGNODE_MDNS_HOST
         string "mDNS hostname (advertises <name>.local)"
         depends on ZIGNODE_ENABLE_WIFI
-        default "plantpump"
+        default "zignode"
         help
             The device advertises this name over mDNS (Bonjour/Zeroconf) plus an _http._tcp
             service, so the panel is reachable at http://<name>.local/ no matter what IP DHCP

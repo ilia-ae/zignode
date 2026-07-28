@@ -24,6 +24,9 @@
 
 static const char *TAG = "nvs";
 
+/* NVS namespace kept as "plantpump" across the zignode rename ON PURPOSE: it is a persistence
+ * contract — renaming it would make an OTA'd device look in a fresh namespace and silently reset
+ * every saved setting. It is invisible to users (a flash key), so there is no reason to churn it. */
 #define NVS_NS   "plantpump"   /* our settings namespace (not the zb_storage one) */
 #define CFG_KEY  "pumpcfg"     /* single blob holding the whole pump_settings_t    */
 
