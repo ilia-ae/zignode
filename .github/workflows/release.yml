@@ -49,10 +49,19 @@ jobs:
           command: tools/build_board.sh all:release
       - name: Collect binaries
         run: |
+          # Take the app image BY NAME. "first .bin that isn't the bootloader or the partition
+          # table" also matches ota_data_initial.bin — which sorts first and is exactly 8 KB, so
+          # earlier runs happily published an 8192-byte OTA-data blob as the firmware and stayed
+          # green. Nothing catches that except trying to flash it. Fail loudly if it is missing.
+          set -euo pipefail
           mkdir -p out
           for b in m5nanoh2 xiao_c6 xiao_c6_exp; do
-            f=$(ls build."$b".release/*.bin 2>/dev/null | grep -Ev 'bootloader|partition' | head -1)
-            [ -n "$f" ] && cp "$f" "out/zignode-${b}-${GITHUB_REF_NAME}.bin"
+            f="build.${b}.release/zignode.bin"
+            [ -f "$f" ] || { echo "::error::missing app image $f"; exit 1; }
+            # An ESP32 app is hundreds of KB; anything tiny means we grabbed the wrong artifact.
+            sz=$(wc -c < "$f")
+            [ "$sz" -gt 131072 ] || { echo "::error::$f is only $sz bytes — not an app image"; exit 1; }
+            cp "$f" "out/zignode-${b}-${GITHUB_REF_NAME}.bin"
           done
           ls -la out
       - name: Extract CHANGELOG section
