@@ -51,7 +51,10 @@ Board selection is a Kconfig `choice` (decoupled from the chip), and each board 
 `:release`/`:beta`/`:debug` channel. See **[docs/BOARDS.md](docs/BOARDS.md)** for the capability
 matrix + pin maps and **[docs/MODULES.md](docs/MODULES.md)** for how a peripheral module plugs in.
 
-## Hardware
+## Hardware — reference board (M5Stack NanoH2)
+
+> Pin maps for **all three boards** — including the XIAO C6 and the Expansion Base peripherals —
+> are in **[docs/BOARDS.md](docs/BOARDS.md)**. The table below is the original H2 reference wiring.
 
 Board: **M5Stack NanoH2 Dev Kit** · SoC **ESP32-H2FH4S** (RISC-V, 96 MHz, 4 MB flash,
 320 KB SRAM). Radios: **BLE 5 + IEEE 802.15.4** (Zigbee 3.0 / Thread / Matter-over-Thread).
@@ -75,36 +78,99 @@ bridge). Pin map verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`.
 
 ## Features
 
-- **Three pump-drive modes, selectable over Zigbee** — *transistor* (DC via a logic-level
-  N-MOSFET on G1, active-HIGH), *relay* (AC/mains via an opto-isolated relay on G2,
-  active-LOW), or *both* (drive G1 **and** G2 together). **Both is the default**, so a pump
-  wired to either path just works out of the box; either single-driver mode instead frees
-  the other Grove pin for the moisture sensor.
-- **Native Zigbee** to **Home Assistant** and **Zigbee2MQTT** — Router (ZCZR) role, three
-  endpoints: Pump (EP10), Auto-water (EP11), Soil moisture (EP13), plus a config cluster
-  `0xFC00` exposed as HA numbers and a `pump_mode` enum. (Pump mode is the `0x0009` config
-  attribute now, not a separate endpoint.)
-- **Interval auto-watering with moisture gating** — runs on a configurable interval, starts
-  below `dry_threshold_pct`, stops above `wet_threshold_pct` (hysteresis). Time-of-day
-  schedules are delegated to Home Assistant (the board has no RTC).
-- **Capacitive soil-moisture sensing** on the free Grove pin, with air/water calibration and
-  a fail-safe dry-run gate (sensor fault ⇒ treated as "unsafe, do not run").
-- **Max-runtime safety watchdog** — every ON arms a one-shot timer (default 300 s, hard
-  ceiling 3600 s); on expiry the pump is force-stopped regardless of connectivity. Plus a
-  min-off cooldown to protect the motor and relay contacts.
-- **Local control** — button (short = toggle pump on/off, double = toggle auto-water, long ≥3 s =
-  factory reset / network leave) and a WS2812 status LED with per-state colors.
-- **IR NEC transmitter** — the on-board IR LED (GPIO3) sends NEC remote codes on demand.
-  Write `(address << 16) | command` to the `0x000A` config attribute (surfaced as an
-  `ir_nec` number in Home Assistant) to blast a frame — e.g. drive an appliance straight
-  from an HA automation.
-- **Persistent event log** — a bounded, wear-safe event ring (boot/reset cause, pump
-  on/off, auto-water cycles, mode changes, IR sends, factory reset, faults) in a dedicated
-  `evtlog` flash partition. Wraparound means it never fills up and a dedicated partition +
-  debounced writes mean it never wears the flash out. The full log is **dumped to the serial
-  console at every boot** and is readable over Zigbee (config cluster `0xFC00`, cursor attrs
-  `0x000B`–`0x000E`).
-- **Zigbee OTA** — dual-slot (`ota_0`/`ota_1`) over-the-air firmware updates.
+### 💧 Pump & safety
+
+- **Three drive modes, switchable at runtime** — *transistor* (DC via a logic-level N-MOSFET,
+  active-HIGH), *relay* (AC/mains via an opto-isolated relay, active-LOW), or **both** (the
+  default — a pump wired to either path just works). A single-driver mode frees the other pin
+  for the on-board moisture sensor.
+- **A safety chain that does not depend on the network.** The pump is **parked OFF before the
+  radios start**; every ON goes through one choke-point that arms a **hard max-runtime
+  watchdog** (default 300 s, ceiling 3600 s), enforces a **min-off cooldown**, and applies a
+  **fail-closed dry-run gate** (stale/faulty moisture ⇒ "unsafe, do not run"). A firmware hang
+  trips the Task Watchdog and the pads return to a safe state.
+- **Manual dose** — a one-shot "run N seconds" from the panel or Home Assistant that bypasses
+  the automation cooldown but never the safety limits.
+
+### 🗓️ Watering rule engine
+
+- **8 independent rules**, each with a trigger — *time of day* (with day-of-week mask and a
+  catch-up window), *every N minutes*, *moisture below X*, or *on demand* — and an action:
+  a single **pulse**, or a **soak loop** (pulse → wait → re-check, capped by max pulses).
+- **Budgets and interlocks:** per-rule minimum gap, a **global daily seconds budget**, a max
+  runs-per-day, and a moisture-staleness limit. The engine is **fail-CLOSED** — if it can't
+  prove watering is safe and due, it doesn't water.
+- **14 human-readable veto reasons** ("soil is not dry enough", "moisture reading is stale",
+  "daily budget spent", …) so an idle pump is never a mystery.
+- Rules are editable **both** over Zigbee (cursor + commit attributes) **and** in the web panel.
+
+### 📡 Zigbee 3.0
+
+- **Native Zigbee** for **Home Assistant** and **Zigbee2MQTT** — endpoints for Pump (EP10),
+  Auto-water (EP11) and Soil moisture (EP13), plus the `0xFC00` config cluster surfaced as HA
+  numbers and a `pump_mode` enum.
+- **Direct sensor binding** — bind an external Zigbee soil sensor (cluster `0x0408`) straight
+  to the node, so auto-watering keeps working even if the coordinator is down.
+- **Link telemetry** — parent address, LQI/RSSI, parent poll interval, round-trip time to the
+  coordinator, and "last seen by coordinator", all readable live.
+
+### 🛜 Wi-Fi & the web panel &nbsp;<sub>(ESP32-C6)</sub>
+
+A self-hosted panel at **`http://zignode.local/`** (mDNS), open as a **self-closing maintenance
+window** by default or permanently on, with optional HTTP Basic auth — **12 REST endpoints**
+across **7 sections**:
+
+- **Live pump card** — animated running state with an elapsed/remaining countdown, plus ON /
+  OFF / timed-dose controls.
+- **Watering engine** — automation toggle, engine state, the current veto reason, soil moisture
+  with reading age, seconds used today, lifetime pumping time and estimated Wh.
+- **Rule editor** — all 8 rules, every field, day-of-week pickers, and "run this rule now".
+- **Diagnostics** — CPU load, chip temperature, heap (free / minimum-ever / largest block),
+  uptime, decoded reset reason, and the event log.
+- **Radio coexistence readout** — Wi-Fi and Zigbee share one 2.4 GHz radio; the panel shows the
+  effective time-share (ED poll interval) and flags *sharing OK* vs *contended*.
+- **Network** — SSID, BSSID, channel/PHY, RSSI, clickable IP / gateway / mDNS links, link
+  uptime, connect/drop counters, and a **gateway ping with min/avg/max and loss %**.
+- **Antenna switch** — flip between the on-board ceramic antenna and the external **u.FL**
+  connector from the browser.
+
+### 🔄 Firmware updates — two independent paths
+
+- **Zigbee OTA** — dual-slot (`ota_0`/`ota_1`) updates from the coordinator.
+- **Wi-Fi OTA** — drop a `.bin` into the panel; it is **streamed straight into the inactive
+  slot with the pump locked for the duration** of the flash, then the boot partition is switched.
+- **Health-gated rollback** — a new image must prove itself or the bootloader **rolls back** to
+  the previous one, so a bad update can't leave a pump controller bricked.
+
+### ⏱️ Three time sources
+
+ZCL **Time from the Zigbee coordinator**, **SNTP** over Wi-Fi, and a battery-backed **PCF8563
+RTC** that seeds the clock at cold boot. Time-of-day rules simply refuse to run without a clock.
+The panel shows the active source, UTC offset, last sync and last correction.
+
+### 🖥️ Expansion peripherals &nbsp;<sub>(XIAO C6 + Expansion Base)</sub>
+
+**SSD1306 OLED** status screen · **passive buzzer** · **PCF8563 RTC** · **microSD event log**
+that is **RAM-buffered, batched and rotated** so it never wears out internal flash (off by
+default — its SPI pins overlap the pump pads; relocate them via Kconfig to enable).
+
+### 📋 Diagnostics & local control
+
+- **Persistent event log** — a wear-safe ring (boot/reset cause, pump on/off, auto-water cycles,
+  mode changes, IR sends, factory reset, faults, OTA) in a dedicated `evtlog` flash partition.
+  It is **dumped to the serial console at every boot**, readable over Zigbee (`0xFC00` cursor
+  attrs `0x000B`–`0x000E`), and rendered in the panel.
+- **Button gestures** — short = toggle pump, double = toggle automation, long ≥3 s = factory
+  reset / network leave — plus a status LED (WS2812 on H2, single LED on C6).
+- **IR NEC transmitter** <sub>(H2)</sub> — write `(address << 16) | command` to the `0x000A`
+  attribute to blast a frame straight from a Home Assistant automation.
+
+### 🧩 Modular by design
+
+Every feature above is a **module** in one explicit, ordered registry with an event bus. Adding a
+peripheral is *a file + a descriptor + one gated line* — never an edit to the core. Board
+selection is a Kconfig `choice`, decoupled from the chip target. See
+**[docs/MODULES.md](docs/MODULES.md)**.
 
 ### The 2-pin moisture constraint
 
@@ -119,13 +185,19 @@ than collide with the pump pin.
 
 ## Quick start
 
-ESP-IDF **v5.4.1+** (v5.4.4), target **esp32h2**:
+ESP-IDF **v5.4.1+** (pinned: v5.4.4). Build a **board profile** — it picks the chip target for
+you and builds into its own isolated directory:
 
 ```sh
-idf.py set-target esp32h2
-idf.py build
-idf.py -p <PORT> flash monitor
+tools/build_board.sh m5nanoh2              # or: xiao_c6 · xiao_c6_exp
+tools/build_board.sh xiao_c6_exp:release   # optional :release · :beta · :debug channel
+tools/build_board.sh all                   # every board, sequentially
+idf.py -B build.xiao_c6_exp -p <PORT> flash monitor
 ```
+
+> **Don't run `idf.py set-target` in the working tree** — it regenerates `sdkconfig` and wipes
+> your Wi-Fi credentials. `build_board.sh` exists precisely to avoid that; see
+> [docs/BOARDS.md](docs/BOARDS.md).
 
 The managed Zigbee/LED components (`esp-zigbee-lib` ~1.6.0, `esp-zboss-lib` ~1.6.0,
 `led_strip` ^2.5.0) are pulled automatically at build time. If the board doesn't enumerate

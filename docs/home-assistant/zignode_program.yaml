@@ -8,7 +8,7 @@
 #   daily budgets, soak cycles) and waters correctly with Home Assistant switched off.
 #   That leaves HA two jobs:
 #     1. writing rules            -> script.zignode_write_rule (one MQTT message per rule)
-#     2. feeding soil moisture    -> automation "Plant pump - feed soil moisture", below
+#     2. feeding soil moisture    -> automation "ZigNode - feed soil moisture", below
 #   The older zignode_schedule.yaml blueprint drives the pump switch from HA instead;
 #   use it only if you deliberately want the schedule to live in HA. The two can coexist:
 #   manual/HA commands always outrank the device's own automation.
@@ -46,7 +46,7 @@ script:
   # The converter selects the slot, stages the fields, asks the device's validator for a
   # verdict and only then commits — so a rejected rule leaves the running program alone.
   zignode_write_rule:
-    alias: Plant pump - write watering rule
+    alias: ZigNode - write watering rule
     mode: queued
     max: 8
     fields:
@@ -156,7 +156,7 @@ script:
 
   # ── Delete a rule (blank the slot) ─────────────────────────────────────────────────
   zignode_delete_rule:
-    alias: Plant pump - delete watering rule
+    alias: ZigNode - delete watering rule
     mode: queued
     fields:
       index:
@@ -177,7 +177,7 @@ script:
   # Every safety gate still applies (cooldown, budgets, moisture freshness), so this is
   # "ask nicely", not "force on". Use the pump switch for a genuine manual override.
   zignode_run_rule_now:
-    alias: Plant pump - run rule now
+    alias: ZigNode - run rule now
     mode: single
     fields:
       index:
@@ -192,7 +192,7 @@ script:
           payload: '{"run_rule_now": {{ index | int }}}'
 
   zignode_abort_cycle:
-    alias: Plant pump - abort the running cycle
+    alias: ZigNode - abort the running cycle
     mode: single
     sequence:
       - variables: {pump_topic: *pump_topic}
@@ -203,7 +203,7 @@ script:
   # 255 means "I have no valid reading". Send it whenever the sensor goes unavailable:
   # sending 0 instead would read as bone dry and could trigger watering.
   zignode_feed_moisture:
-    alias: Plant pump - feed soil moisture
+    alias: ZigNode - feed soil moisture
     mode: queued
     max: 10
     fields:
@@ -221,7 +221,7 @@ script:
 
   # ── Global limits (the safety envelope every rule obeys) ───────────────────────────
   zignode_set_limits:
-    alias: Plant pump - set global limits
+    alias: ZigNode - set global limits
     mode: single
     fields:
       daily_budget_s:
@@ -276,7 +276,7 @@ automation:
   # this must re-push periodically as well as on change — otherwise the reading ages out
   # (moist_max_age_min, 180 min by default) and every moisture rule stops firing.
   - id: zignode_feed_soil_moisture
-    alias: Plant pump - feed soil moisture
+    alias: ZigNode - feed soil moisture
     mode: queued
     max: 10
     variables:
@@ -304,14 +304,14 @@ template:
   # Raw enum numbers are unreadable in a dashboard; these mirror zn_we_state_t and
   # zn_we_veto_t from watering_engine.h.
   - sensor:
-      - name: Plant pump engine state
+      - name: ZigNode engine state
         unique_id: zignode_engine_state_text
         icon: mdi:state-machine
         state: >-
           {%- set v = states('sensor.pump_ilia_ae_engine_state') | int(-1) -%}
           {{- {0: 'Idle', 1: 'Pulsing', 2: 'Soaking', 3: 'Standing down (manual)'}
               .get(v, 'Unknown') -}}
-      - name: Plant pump last veto
+      - name: ZigNode last veto
         unique_id: zignode_engine_veto_text
         icon: mdi:hand-back-left
         state: >-
@@ -330,7 +330,7 @@ template:
                11: 'Rule budget spent',
                12: 'Daily run limit reached',
                13: 'Pump refused (cooldown or dry-run guard)'}.get(v, 'Unknown') -}}
-      - name: Plant pump moisture source
+      - name: ZigNode moisture source
         unique_id: zignode_moisture_source_text
         icon: mdi:water-check
         state: >-
