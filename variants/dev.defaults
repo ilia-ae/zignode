@@ -1,0 +1,27 @@
+# Build channel: DEV — a SECOND node meant to live on the same network as your production one.
+#
+# Identical firmware, distinct identity: without this the dev board advertises the same mDNS
+# hostname as the real node and the two fight over `zignode.local` (whoever answers first wins,
+# which is exactly the kind of intermittent confusion you do not want while debugging).
+#
+# Zigbee needs no equivalent switch: Z2M keys devices by IEEE address, so the dev board joins as a
+# separate device on its own. Give it a friendly name once (see docs/zigbee2mqtt/README.md):
+#   mosquitto_pub -t zigbee2mqtt/bridge/request/device/rename \
+#                 -m '{"from":"0x<ieee>","to":"ZigNode dev"}'
+# Keep the modelId as-is — changing it would stop the external converter from matching.
+#
+# Build it with:  tools/build_board.sh xiao_c6_exp:dev
+#
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Ilia Arestov <code@ilia.ae>
+
+# --- distinct identity on the LAN -------------------------------------------------------------
+CONFIG_ZIGNODE_MDNS_HOST="zignode-dev"
+
+# --- dev ergonomics: verbose, assertions live, and NO auto-rollback (a dev image should stay put
+#     so you can inspect it rather than silently reverting) ------------------------------------
+CONFIG_COMPILER_OPTIMIZATION_DEBUG=y
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=y
+CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=n
+CONFIG_ESP_SYSTEM_PANIC_PRINT_BACKTRACE=y

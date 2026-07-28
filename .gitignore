@@ -27,3 +27,7 @@ compile_commands.json
 *.bin.bak
 *.log
 /flash_args
+
+# Local Wi-Fi credentials layered into isolated board builds — never commit
+sdkconfig.creds.local
+sdkconfig.bak-prerename

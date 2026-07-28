@@ -57,14 +57,38 @@ static esp_err_t rtc_init(void)
     e = i2c_master_transmit_receive(s_dev, &reg, 1, b, sizeof(b), 200);
     if (e != ESP_OK) { ESP_LOGW(TAG, "read failed: %s", esp_err_to_name(e)); return e; }
 
-    if (b[0] & VL_FLAG) { ESP_LOGW(TAG, "clock integrity lost (VL set) — battery dead/absent?"); }
-
     int sec  = bcd2dec(b[0] & 0x7F);
     int min  = bcd2dec(b[1] & 0x7F);
     int hour = bcd2dec(b[2] & 0x3F);
     int day  = bcd2dec(b[3] & 0x3F);
     int mon  = bcd2dec(b[5] & 0x1F);              /* b[4]=weekday (ignored); b[5] bit7=century */
-    int year = 2000 + bcd2dec(b[6]) + ((b[5] & 0x80) ? 100 : 0);
+    /* The century bit is deliberately IGNORED (and written as 0 — see zn_rtc_write). Its polarity
+     * is documented inconsistently across PCF8563 datasheets and clones, and getting it backwards
+     * costs exactly 100 years: this firmware previously wrote the bit for any year >= 2000 while
+     * reading it as "+100", so a correct 2026 round-tripped as 2126 (caught on real hardware).
+     * A watering controller only ever lives in 2000..2099, so YY alone is unambiguous and enough. */
+    int year = 2000 + bcd2dec(b[6]);
+
+    /* The chip TELLS us when its contents are untrustworthy — believe it. With a dead or absent
+     * coin cell the PCF8563 sets VL and its registers hold whatever survived the brown-out, which
+     * decodes to impossible dates (a real board handed us "2081-12-32"). Adopting that would set
+     * the clock decades into the future, and every time-of-day rule, daily budget rollover and log
+     * timestamp downstream would be wrong — so refuse rather than seed garbage. A later Zigbee or
+     * SNTP sync calls zn_rtc_write(), which clears VL and makes the RTC useful again. */
+    if (b[0] & VL_FLAG) {
+        ESP_LOGW(TAG, "clock integrity lost (VL set, read %04d-%02d-%02d %02d:%02d:%02d) — "
+                      "battery dead/absent; NOT seeding the clock", year, mon, day, hour, min, sec);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* BCD from a flaky read can also be out of range without VL being set. zn_ymd_to_unix() does
+     * pure arithmetic and would happily convert day 32, so range-check before trusting it. */
+    if (mon < 1 || mon > 12 || day < 1 || day > 31 || hour > 23 || min > 59 || sec > 59 ||
+        year < 2024 || year > 2099) {
+        ESP_LOGW(TAG, "implausible RTC date %04d-%02d-%02d %02d:%02d:%02d — ignored",
+                 year, mon, day, hour, min, sec);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
 
     int64_t unix_s = zn_ymd_to_unix(year, mon, day, hour, min, sec);
     ESP_LOGI(TAG, "PCF8563 read: %04d-%02d-%02d %02d:%02d:%02d UTC (unix %lld)",
@@ -88,7 +112,7 @@ void zn_rtc_write(uint32_t unix_s)
         dec2bcd(g.tm_hour),
         dec2bcd(g.tm_mday),
         dec2bcd((g.tm_wday + 6) % 7),             /* PCF weekday 0-6; value is not used on read */
-        dec2bcd(g.tm_mon + 1) | ((g.tm_year >= 100) ? 0x80 : 0),  /* month + century bit */
+        dec2bcd(g.tm_mon + 1),                    /* month; century bit left 0 — see the read path */
         dec2bcd((g.tm_year + 1900) % 100),
     };
     esp_err_t e = i2c_master_transmit(s_dev, tx, sizeof(tx), 200);

@@ -39,11 +39,42 @@ Channels live in `variants/`:
 | `release` | size, asserts silent | INFO | on | the shipping image |
 | `beta` | size | INFO (runtime-raisable to DEBUG) + run-time stats | on | field testers |
 | `debug` | debug | DEBUG | **off** (image stays put to inspect) | the bench |
+| `dev` | debug | DEBUG | **off** | a **second node beside your production one** — see below |
 
 ```sh
 tools/build_board.sh xiao_c6_exp:release     # board + channel
 tools/build_board.sh all:beta                # every board, beta channel
+tools/build_board.sh xiao_c6_exp:dev         # a dev node that coexists with the real one
 tools/build_board.sh xiao_c6                 # no channel = your menuconfig/base settings
+```
+
+### Running a dev node next to the real one
+
+Two boards flashed from the same source both advertise **`zignode.local`** and race for the name —
+whoever answers first wins, which produces exactly the sort of intermittent confusion you don't want
+while debugging. The **`dev`** channel is `debug` plus a distinct identity:
+
+- **mDNS** — `CONFIG_ZIGNODE_MDNS_HOST="zignode-dev"`, so the panel is at **`zignode-dev.local`**.
+  The web panel titles itself from that name, so the two panels are visually distinguishable.
+- **Zigbee** — no switch needed: Z2M keys devices by **IEEE address**, so a second board joins as its
+  own device. Give it a friendly name once (see [zigbee2mqtt/README.md](zigbee2mqtt/README.md)):
+  ```sh
+  mosquitto_pub -h <broker> -u <user> -P <pass> \
+    -t zigbee2mqtt/bridge/request/device/rename \
+    -m '{"from":"0x<ieee>","to":"ZigNode dev"}'
+  ```
+  **Do not** change the `modelId` to distinguish them — the external converter matches on it, and a
+  new value would leave the dev board unsupported in Z2M.
+
+Wi-Fi credentials are *not* in git. To bake yours into an isolated build, layer a local file (see
+`.gitignore`) onto the defaults chain:
+
+```sh
+grep -E '^CONFIG_ZIGNODE_WIFI_(SSID|PASSWORD)=' sdkconfig > sdkconfig.creds.local
+idf.py -B build.c6exp.dev -DIDF_TARGET=esp32c6 \
+  -DSDKCONFIG="$PWD/build.c6exp.dev/sdkconfig" \
+  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/xiao_c6_exp.defaults;variants/dev.defaults;sdkconfig.creds.local" \
+  flash
 ```
 
 Each `<board>[:<channel>]` builds into its own `build.<board>[.<channel>]/`, so channels never

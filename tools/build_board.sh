@@ -3,7 +3,7 @@
 # build dir.
 #
 # Config is LAYERED (see docs/BOARDS.md): sdkconfig.defaults (base) -> boards/<board>.defaults
-# -> variants/<variant>.defaults (release|beta|debug). This maps a board to its chip target and
+# -> variants/<variant>.defaults (release|beta|debug|dev). This maps a board to its chip target and
 # composes that list, building into build.<board>[.<variant>]/ with its own sdkconfig — so a
 # profile build never disturbs your working build/ or its Wi-Fi credentials.
 #
@@ -12,7 +12,7 @@
 # rewrites it per target). `all` runs sequentially for that reason.
 #
 # Usage:
-#   tools/build_board.sh <m5nanoh2|xiao_c6|xiao_c6_exp|all>[:<release|beta|debug>] [idf.py args...]
+#   tools/build_board.sh <m5nanoh2|xiao_c6|xiao_c6_exp|all>[:<release|beta|debug|dev>] [idf.py args...]
 #   tools/build_board.sh xiao_c6_exp:release
 #   tools/build_board.sh all:beta
 #   tools/build_board.sh xiao_c6 fullclean build
@@ -37,7 +37,7 @@ build_one() {
     local defaults="sdkconfig.defaults;boards/$board.defaults"
     local bd="build.$board"
     if [ -n "$variant" ]; then
-        [ -f "variants/$variant.defaults" ] || { echo "unknown variant: $variant (release|beta|debug)" >&2; exit 1; }
+        [ -f "variants/$variant.defaults" ] || { echo "unknown variant: $variant (release|beta|debug|dev)" >&2; exit 1; }
         defaults="$defaults;variants/$variant.defaults"
         bd="build.$board.$variant"
     fi
@@ -61,7 +61,7 @@ case "${spec%%:*}" in
         build_one "$spec" "$@"
         ;;
     *)
-        echo "usage: $0 <m5nanoh2|xiao_c6|xiao_c6_exp|all>[:<release|beta|debug>] [idf.py args...]" >&2
+        echo "usage: $0 <m5nanoh2|xiao_c6|xiao_c6_exp|all>[:<release|beta|debug|dev>] [idf.py args...]" >&2
         exit 1
         ;;
 esac

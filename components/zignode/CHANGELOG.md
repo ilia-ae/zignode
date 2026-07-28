@@ -10,7 +10,23 @@ Modular architecture: a shared core plus peripheral modules compiled in per-boar
 selection decoupled from the chip target**. Adds the Seeed XIAO ESP32-C6 Expansion Base. The
 M5NanoH2 and bare XIAO-C6 behave exactly as before.
 
+### Fixed
+- **RTC century bit round-tripped 100 years off** (found on real hardware). The write path set the
+  century bit for any year ≥ 2000 while the read path added 100 when it saw that bit, so a correct
+  2026 came back as **2126**. The bit is now written as 0 and ignored on read — its polarity is
+  documented inconsistently across PCF8563 datasheets and clones, and a watering controller only
+  ever lives in 2000–2099, so `YY` alone is unambiguous.
+- **A dead/absent RTC battery could set the clock decades into the future.** The driver logged the
+  PCF8563's VL ("clock integrity lost") flag and then seeded the clock from the garbage anyway — a
+  real board handed us `2081-12-32`. VL now aborts the read, and the decoded date is range-checked
+  before use. Without a valid clock, time-of-day rules refuse to run (as designed) until Zigbee or
+  SNTP provides the time, which then writes the RTC and clears VL.
+
 ### Added
+- **`dev` build channel** (`tools/build_board.sh <board>:dev`) — for running a second node beside
+  your production one. Same firmware, distinct identity: mDNS becomes **`zignode-dev.local`** so the
+  two boards don't race for the same name, and the web panel titles itself from that name. Zigbee
+  needs no switch (Z2M keys devices by IEEE); rename it there once. See docs/BOARDS.md.
 - **Firmware integrity checking on the Wi-Fi OTA path.** The panel hashes the `.bin` in the browser
   and declares it via an `X-SHA-256` header; the device hashes every byte it accepts and **aborts
   before `esp_ota_end()`/`esp_ota_set_boot_partition()`** on a mismatch, so a mismatched image can
@@ -22,6 +38,15 @@ M5NanoH2 and bare XIAO-C6 behave exactly as before.
   builds of "2.0.0" apart; the hash can. See [SECURITY.md](../../SECURITY.md#firmware-integrity).
 
 ### Changed
+- **⚠️ Upgrading with an existing local `sdkconfig`? Migrate it first.** The Kconfig prefix changed
+  (`CONFIG_PLANT_PUMP_*` → `CONFIG_ZIGNODE_*`), and Kconfig **silently discards values for symbols it
+  no longer knows** — so the first v2 build in an old working tree drops your settings, including
+  **`WIFI_SSID`/`WIFI_PASSWORD`**, and produces an image that can never join Wi-Fi. Rename them in
+  place before building (`sdkconfig` is gitignored, so this is purely local):
+  ```sh
+  cp sdkconfig sdkconfig.bak
+  perl -pi -e 's/\bCONFIG_PLANT_PUMP_/CONFIG_ZIGNODE_/g' sdkconfig
+  ```
 - **Project renamed `plant_pump` → `zignode`** to match its broader scope — a modular Zigbee/Wi-Fi
   *node*, not only a plant-watering pump (the pump is now its flagship module). *Breaking:* the
   ESP-IDF component is `ilia-ae/zignode`; the public API is `zignode_*` (was `plant_pump_*`); Kconfig
