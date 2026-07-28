@@ -1,12 +1,12 @@
 [
   {
-    "url": "ota/plant-pump-h2-1.1.0.ota",
-    "modelId": "M5NanoH2.PlantPump",
+    "url": "ota/zignode-h2-1.1.0.ota",
+    "modelId": "ZigNode.H2",
     "manufacturerName": ["ilia-ae"]
   },
   {
-    "url": "ota/plant-pump-c6-1.1.0.ota",
-    "modelId": "PlantPump.C6",
+    "url": "ota/zignode-c6-1.1.0.ota",
+    "modelId": "ZigNode.C6",
     "manufacturerName": ["ilia-ae"]
   }
 ]

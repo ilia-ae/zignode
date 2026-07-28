@@ -3,7 +3,7 @@
 
 # Matter-over-Thread — alternative firmware path (roadmap / how-to)
 
-> **This is not the shipped firmware.** The M5NanoH2 plant pump ships as a
+> **This is not the shipped firmware.** The ZigNode ships as a
 > **Zigbee Router** built with the classic `esp_zb_*` API (see `docs/DESIGN.md`,
 > `docs/REUSE.md`). That is the deliberate default per the project owner's choice.
 > This document describes how the *same hardware* could instead run **Matter over

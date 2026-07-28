@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-# test_registry_order.py — assert the safety-critical registry ordering in pp_registry.c:
+# test_registry_order.py — assert the safety-critical registry ordering in zn_registry.c:
 # no RADIO-band module (zigbee/time/health/wifi/ota_guard) may appear before a CORE-band module,
 # because the core (incl. the pump-safety consumers) must be up before the radio.
 # SPDX-License-Identifier: MIT · Copyright (c) 2026 Ilia Arestov <code@ilia.ae>
 import re, sys, pathlib
 
-src = pathlib.Path(__file__).resolve().parents[2] / "components/plant_pump/src/pp_registry.c"
+src = pathlib.Path(__file__).resolve().parents[2] / "components/zignode/src/zn_registry.c"
 t = src.read_text()
 m = re.search(r"s_modules\[\]\s*=\s*\{(.*?)\};", t, re.S)
 if not m:
     print("  FAIL: s_modules[] not found"); sys.exit(1)
 
-mods = re.findall(r"&pp_mod_(\w+)", m.group(1))
+mods = re.findall(r"&zn_mod_(\w+)", m.group(1))
 RADIO = {"zigbee", "time", "health", "wifi", "ota_guard"}
 
 print("  registry order:", " -> ".join(mods))

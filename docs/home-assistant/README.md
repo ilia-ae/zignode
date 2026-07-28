@@ -3,14 +3,14 @@ SPDX-License-Identifier: MIT
 Copyright (c) 2026 Ilia Arestov
 -->
 
-# Home Assistant integration — M5NanoH2 Plant Pump
+# Home Assistant integration — ZigNode
 
 Two different ways to water, and you pick one:
 
 | | Where the decision is made | Ship this file | Use it when |
 |---|---|---|---|
-| **On-device program** (v1.1+) | The pump itself: 8 rules, 4 profiles, daily budgets, soak cycles. Waters correctly with HA switched off. | `plant_pump_program.yaml` (a **package**) | Default choice. HA only writes rules and feeds soil-moisture readings. |
-| **HA-driven schedule** (v1.0) | Home Assistant: a blueprint drives the pump switch directly. | `plant_pump_schedule.yaml` (a **blueprint**) | You want the schedule to live in HA, or you need wall-clock times and have not given the device a clock. |
+| **On-device program** (v1.1+) | The pump itself: 8 rules, 4 profiles, daily budgets, soak cycles. Waters correctly with HA switched off. | `zignode_program.yaml` (a **package**) | Default choice. HA only writes rules and feeds soil-moisture readings. |
+| **HA-driven schedule** (v1.0) | Home Assistant: a blueprint drives the pump switch directly. | `zignode_schedule.yaml` (a **blueprint**) | You want the schedule to live in HA, or you need wall-clock times and have not given the device a clock. |
 
 They can coexist: manual and HA commands always outrank the device's own automation, and the
 firmware's `max_runtime_s` / cooldown / daily-budget backstops apply to both.
@@ -19,10 +19,10 @@ The device has **no real-time clock of its own**, so *time-of-day* rules need ei
 ZCL Time cluster from your coordinator or an HA-side schedule; interval, moisture and
 on-demand rules need no clock at all (see [`docs/DESIGN.md`](../DESIGN.md) §3).
 
-- `plant_pump_program.yaml` — package: write/delete rules, run a rule now, feed soil
+- `zignode_program.yaml` — package: write/delete rules, run a rule now, feed soil
   moisture, set the global limits, and decode `engine_state` / `engine_veto` into readable
   text. Copy to `config/packages/`, edit the two lines marked `EDIT ME`, reload YAML.
-- `plant_pump_schedule.yaml` — an automation blueprint (stock HA primitives only, MIT).
+- `zignode_schedule.yaml` — an automation blueprint (stock HA primitives only, MIT).
 
 The device reaches HA over **Zigbee2MQTT** (or ZHA) using the external converter in
 [`docs/zigbee2mqtt/`](../zigbee2mqtt/). Pair the device there first; the blueprint just
@@ -34,7 +34,7 @@ drives the entities that converter creates.
 
 The firmware presents four endpoints plus a manufacturer-specific config cluster
 (`0xFC00`). Zigbee2MQTT exposes them as the entities below. `<dev>` is your device's
-friendly name in Z2M (e.g. `plant_pump`); the exact entity id also depends on your Z2M
+friendly name in Z2M (e.g. `zignode`); the exact entity id also depends on your Z2M
 version and property naming. **The blueprint uses entity *selectors*, so you pick the
 real entities from a dropdown — you never hand-type these ids.**
 
@@ -59,7 +59,7 @@ Config cluster `0xFC00` on EP10, surfaced as HA `number` / `sensor` entities:
 | 0x0008 | status flags bitmask (read-only) | `sensor.<dev>_status_flags` |
 
 Firmware Basic-cluster identity (from `main/zigbee_device.c`): manufacturer `ilia-ae`,
-model `M5NanoH2.PlantPump`.
+model `ZigNode.H2`.
 
 The three blueprint threshold inputs (`dry_threshold`, `wet_threshold`, `max_runtime`)
 are **plain HA number selectors** — set them to the same values as the firmware's
@@ -76,18 +76,18 @@ converter). Confirm you can toggle `switch.<dev>_pump` from *Developer Tools →
 **Option A — import from a URL** (once this repo is public):
 
 1. *Settings → Automations & scenes → Blueprints → Import blueprint*.
-2. Paste the raw URL of `docs/home-assistant/plant_pump_schedule.yaml`.
+2. Paste the raw URL of `docs/home-assistant/zignode_schedule.yaml`.
 3. *Preview* → *Import*.
 
 **Option B — copy the file (self-hosted / private repo):**
 
-1. Copy `plant_pump_schedule.yaml` into your HA config at
-   `config/blueprints/automation/m5nanoh2_plant_pump/plant_pump_schedule.yaml`.
+1. Copy `zignode_schedule.yaml` into your HA config at
+   `config/blueprints/automation/m5nanoh2_zignode/zignode_schedule.yaml`.
 2. *Settings → Automations & scenes → Blueprints → ⋮ → Reload blueprints*.
 
 **Then create the automation:**
 
-1. *Blueprints* → **M5NanoH2 Plant Pump — time-of-day + soil watering** → *Create
+1. *Blueprints* → **ZigNode — time-of-day + soil watering** → *Create
    automation*.
 2. Fill the inputs:
    - **Pump switch** → `switch.<dev>_pump`
@@ -153,7 +153,7 @@ the firmware config numbers and the blueprint inputs to keep behaviour consisten
 
 ## 4. Provenance / license
 
-`plant_pump_schedule.yaml` is **original work under MIT** (repo `LICENSE`). It was
+`zignode_schedule.yaml` is **original work under MIT** (repo `LICENSE`). It was
 clean-room authored from three standard HA primitives (time trigger, numeric_state
 trigger, `switch.turn_on/off` + `wait_template`). The community blueprints *Multi Zone
 Irrigation* (TheFreaker86), *Automated Plant Watering v1* (genebean) and *Smart Garden

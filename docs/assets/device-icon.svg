@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT / Copyright (c) 2026 Ilia Arestov -->
-<!-- M5NanoH2 Plant Pump — Zigbee2MQTT / Home Assistant device icon -->
+<!-- ZigNode — Zigbee2MQTT / Home Assistant device icon -->
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">

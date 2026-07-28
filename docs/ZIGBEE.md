@@ -2,7 +2,7 @@
 SPDX-License-Identifier: MIT
 Copyright (c) 2026 Ilia Arestov
 -->
-# M5NanoH2 Plant Pump — Zigbee endpoint / cluster map & integration
+# ZigNode — Zigbee endpoint / cluster map & integration
 
 Companion to `docs/DESIGN.md` §3. This document describes the device from the
 **coordinator's** point of view (Zigbee2MQTT / ZHA): what endpoints and clusters
@@ -11,7 +11,7 @@ the Zigbee2MQTT external converter. The authoritative firmware is `main/zigbee_d
 (classic `esp_zb_*` API, esp-zigbee-lib 1.6.x); everything here is verified against it.
 
 Role: **Router (ZCZR)**, mains-powered, native 802.15.4. Basic-cluster identity
-(stamped on EP10): manufacturer name **`ilia-ae`**, model id **`M5NanoH2.PlantPump`**.
+(stamped on EP10): manufacturer name **`ilia-ae`**, model id **`ZigNode.H2`**.
 
 ## 0. Device role: Router or End Device
 
@@ -50,8 +50,8 @@ for single values (`pump_mode`, a threshold, the master switch) and is the only 
 
 ### Polling (End Device only)
 
-`CONFIG_PLANT_PUMP_ZED_POLL_MS` (default **60 000**, once a minute) and, in a debug build,
-`CONFIG_PLANT_PUMP_ZED_POLL_DEBUG_MS` (default **5 000**, twelve times a minute). The rate can
+`CONFIG_ZIGNODE_ZED_POLL_MS` (default **60 000**, once a minute) and, in a debug build,
+`CONFIG_ZIGNODE_ZED_POLL_DEBUG_MS` (default **5 000**, twelve times a minute). The rate can
 also be changed live over `0xFC00` attribute `0x0054 zed_poll_s` while tuning — that write is
 deliberately **not** persisted, so a reboot returns to the built-in value.
 
@@ -80,7 +80,7 @@ Notes:
   **Groups (0x0004)** and **Scenes (0x0005)** server clusters; they are unused by
   this firmware and can be ignored.
 - **OTA Upgrade (0x0019, client role)** on EP10 is compiled in only when
-  `CONFIG_PLANT_PUMP_ENABLE_OTA` is set. Images are pushed by an OTA server / ZHA / Z2M.
+  `CONFIG_ZIGNODE_ENABLE_OTA` is set. Images are pushed by an OTA server / ZHA / Z2M.
 - Soil % is transported as **Relative Humidity** because the ZCL has no dedicated soil
   cluster; the firmware sends `soil% × 100` (centi-%RH), i.e. 42 % → MeasuredValue 4200.
   The Z2M `humidity()` extend divides by 100, so it lands back as 42 % with no override.
@@ -124,8 +124,8 @@ All attributes live on **EP10**. Read/write unless noted.
 | 0x0011 | uint8 (0x20) | **R/O** | `moisture_age_min` | Age of the effective reading in minutes; 255 = nothing usable |
 | 0x0012 | uint8 (0x20) | **R/O** | `moisture_effective` | The value the engine would act on right now; 255 = none |
 | 0x0013 | uint8 (0x20) | **R/O** | `moisture_source` | 0 = on-board ADC, 1 = HA write, 2 = bound Zigbee sensor |
-| 0x0014 | uint8 (0x20) | **R/O** | `engine_state` | `pp_we_state_t`: 0 idle, 1 pulsing, 2 soaking, 3 standing down for a manual run |
-| 0x0015 | uint8 (0x20) | **R/O** | `engine_veto` | `pp_we_veto_t` — *why nothing happened*. 7 = moisture stale (the fail-closed refusal) |
+| 0x0014 | uint8 (0x20) | **R/O** | `engine_state` | `zn_we_state_t`: 0 idle, 1 pulsing, 2 soaking, 3 standing down for a manual run |
+| 0x0015 | uint8 (0x20) | **R/O** | `engine_veto` | `zn_we_veto_t` — *why nothing happened*. 7 = moisture stale (the fail-closed refusal) |
 | 0x0016 | uint16 (0x21) | **R/O** | `today_run_s` | Automation pump-seconds used today (persisted; a reboot does not refill it) |
 | 0x0017 | uint8 (0x20) | **R/O** | `today_runs` | Automation cycles started today (persisted) |
 
@@ -198,8 +198,8 @@ mosquitto_pub -t 'zigbee2mqtt/Pump ilia.ae/set' -m '{"rule_write":{
 
 The converter selects the slot, stages only the fields you listed, **reads `rule_valid` and
 refuses to commit if the device rejects the rule**, then commits and reads every field back.
-Add `"commit": false` to stage without saving. `docs/home-assistant/plant_pump_program.yaml`
-wraps this in `script.plant_pump_write_rule` with proper HA field selectors.
+Add `"commit": false` to stage without saving. `docs/home-assistant/zignode_program.yaml`
+wraps this in `script.zignode_write_rule` with proper HA field selectors.
 
 > One converter object per property, deliberately: Zigbee2MQTT skips a converter it has already
 > invoked for the same `/set` message, so a single converter covering every key would write only
@@ -304,9 +304,9 @@ not for endpoint/cluster/attribute changes.
 
 ## 5. Installing the Zigbee2MQTT external converter
 
-The converter lives at **`docs/zigbee2mqtt/m5nanoh2-plant-pump.js`** in this repo.
+The converter lives at **`docs/zigbee2mqtt/zignode.js`** in this repo.
 
-1. Copy it into the Z2M data folder: `<z2m-data>/external_converters/m5nanoh2-plant-pump.js`
+1. Copy it into the Z2M data folder: `<z2m-data>/external_converters/zignode.js`
    (`external_converters/` is a sibling of `configuration.yaml`; create it if missing).
    **Zigbee2MQTT ≥ 2.0 auto-loads** every `.js` in that folder — no `configuration.yaml`
    entry is required. (On older 1.x you would list it under `external_converters:`.)

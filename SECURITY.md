@@ -3,7 +3,7 @@
 
 ## Reporting a vulnerability
 
-Email **code@ilia.ae** (subject `plant_pump security`). Please do **not** open a public issue for a
+Email **code@ilia.ae** (subject `zignode security`). Please do **not** open a public issue for a
 vulnerability. Include the board, firmware version, and how to reproduce. You'll get an
 acknowledgement; fixes for confirmed issues ship in a patch release with credit if you want it.
 

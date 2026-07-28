@@ -7,7 +7,7 @@
 - [ ] Builds for every affected board: `tools/build_board.sh all`
 - [ ] Host tests pass: `test/host/run.sh`
 - [ ] Docs updated if behaviour/API/board/module changed (README / DESIGN / MODULES / BOARDS)
-- [ ] For a new module/board I followed docs/MODULES.md / docs/BOARDS.md (no `plant_pump.c` edit)
+- [ ] For a new module/board I followed docs/MODULES.md / docs/BOARDS.md (no `zignode.c` edit)
 - [ ] Verified on hardware, or explicitly noted what still needs a board
 
 ## Notes

@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Second board target: Seeed Studio XIAO ESP32-C6** (the M5Stack NanoH2 target is kept
   unchanged). Choose the board with `idf.py set-target esp32c6` (or `esp32h2`); a
   per-target `sdkconfig.defaults.<target>` applies the board overrides. Verified on
-  hardware — joins Zigbee2MQTT as **`PlantPump.C6`**, decodes the 0xFC00 config cluster,
+  hardware — joins Zigbee2MQTT as **`ZigNode.C6`**, decodes the 0xFC00 config cluster,
   responds at lqi ~94. Scope on the C6: pump + BOOT button + one on-board LED.
   - `board_pins.h` is now per-target: C6 pump on **D9=GPIO20** (transistor) + **D10=GPIO18**
     (relay), both non-strapping; BOOT button GPIO9; status LED GPIO15 (active-low).
@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     runs ~30 dB down and won't join). No-op on the H2.
   - `status_led.c` gained a second backend: the H2 keeps its WS2812 + blue-LED animation; the
     C6's single monochrome LED uses per-state blink patterns.
-  - Basic `modelId` is board-specific (`PlantPump.C6` vs `M5NanoH2.PlantPump`); the Z2M
+  - Basic `modelId` is board-specific (`ZigNode.C6` vs `ZigNode.H2`); the Z2M
     converter now exports two definitions sharing one expose list.
   - `sdkconfig.defaults.esp32c6` disables IR and on-board moisture (no IR LED; D9/D10 aren't
     ADC-capable — soil moisture comes from separate Zigbee sensors).
@@ -85,12 +85,12 @@ across reboots and power-cycles.
   the serial console at every boot** and is **readable over Zigbee** via a cursor on the
   `0xFC00` config cluster: `0x000B evtlog_count` (u16, R/O), `0x000C evtlog_select` (u16, R/W —
   write index `i`, 0 = oldest), `0x000D evtlog_entry` (u32, R/O = `(type<<24)|(boot<<16)|arg`),
-  `0x000E evtlog_time` (u32, R/O = `uptime_s`). Enabled by `CONFIG_PLANT_PUMP_ENABLE_EVENTLOG`
-  (default y); capacity via `CONFIG_PLANT_PUMP_EVENTLOG_CAPACITY` (default 256).
+  `0x000E evtlog_time` (u32, R/O = `uptime_s`). Enabled by `CONFIG_ZIGNODE_ENABLE_EVENTLOG`
+  (default y); capacity via `CONFIG_ZIGNODE_EVENTLOG_CAPACITY` (default 256).
 - **IR NEC transmitter** on the on-board IR LED (GPIO3): new `ir_blaster` module (RMT +
   NEC encoder, vendored from the Apache-2.0 esp-idf `ir_nec_transceiver` example). Send a
   frame by writing config-cluster attr `0x000A ir_nec` (u32 = `(address << 16) | command`);
-  `ir_send_raw()` is also available. Enabled by `CONFIG_PLANT_PUMP_ENABLE_IR` (default y).
+  `ir_send_raw()` is also available. Enabled by `CONFIG_ZIGNODE_ENABLE_IR` (default y).
 
 ### Changed
 - **Pump drive is now 3-way — default BOTH.** `PUMP_MODE_BOTH` drives G1+G2 together so
@@ -126,7 +126,7 @@ across reboots and power-cycles.
   value handler on `info.status == SUCCESS`.
 - `pump_run_for()` on an already-running pump now re-arms the max-runtime watchdog;
   a failed watchdog-arm now fails safe (drives the pump OFF).
-- Misc: guard the `0xFC00` cluster behind `CONFIG_PLANT_PUMP_ENABLE_ZB_CONFIG_CLUSTER`,
+- Misc: guard the `0xFC00` cluster behind `CONFIG_ZIGNODE_ENABLE_ZB_CONFIG_CLUSTER`,
   persist the button's auto-water toggle, add an NVS write mutex, remove dead Kconfig
   options, `#include "esp_system.h"`.
 
@@ -185,5 +185,5 @@ the classic `esp_zb_*` API (`esp-zigbee-lib` 1.6.x).
 - Project docs: `docs/DESIGN.md` (firmware contract), `docs/REUSE.md` (reuse map),
   `docs/BUILD.md`, and compliance files (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`).
 
-[1.0.0]: https://github.com/ilia-ae/m5nanoh2-plant-pump/compare/v0.1.0...v1.0.0
-[0.1.0]: https://github.com/ilia-ae/m5nanoh2-plant-pump/releases/tag/v0.1.0
+[1.0.0]: https://github.com/ilia-ae/zignode/compare/v0.1.0...v1.0.0
+[0.1.0]: https://github.com/ilia-ae/zignode/releases/tag/v0.1.0

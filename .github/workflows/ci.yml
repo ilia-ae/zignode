@@ -43,11 +43,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - name: RTC date math
-        run: cc -Icomponents/plant_pump/src/private_include -Wall -Wextra -O2 test/host/test_timeconv.c -o /tmp/tc && /tmp/tc
+        run: cc -Icomponents/zignode/src/private_include -Wall -Wextra -O2 test/host/test_timeconv.c -o /tmp/tc && /tmp/tc
       - name: Registry pump-safety ordering
         run: python3 test/host/test_registry_order.py
       - name: Z2M converter syntax
-        run: node --check docs/zigbee2mqtt/m5nanoh2-plant-pump.js && node --check tools/check_web.js
+        run: node --check docs/zigbee2mqtt/zignode.js && node --check tools/check_web.js
 
   lint:
     name: lint (advisory)
@@ -66,5 +66,5 @@ jobs:
         continue-on-error: true
       - name: clang-format check
         run: |
-          find components/plant_pump/src -name '*.c' -o -name '*.h' | xargs clang-format --dry-run --Werror
+          find components/zignode/src -name '*.c' -o -name '*.h' | xargs clang-format --dry-run --Werror
         continue-on-error: true

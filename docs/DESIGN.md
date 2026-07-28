@@ -1,4 +1,4 @@
-# Plant Pump — Design & Firmware Contract
+# ZigNode — Design & Firmware Contract
 
 This document is the design contract for the firmware. As of **v2.0.0** it is a **modular core**
 that runs on more than one board — M5Stack NanoH2 (ESP32-H2), Seeed XIAO ESP32-C6, and the XIAO
@@ -11,12 +11,12 @@ If code and this document disagree, the code wins — please file an issue.
 ## 0. Architecture (v2)
 
 The core is fixed; peripherals are **modules** compiled in per-board. Each module exports one
-`pp_module_t` (`src/private_include/pp_module.h`) and lives in an explicit, ordered, `#if`-guarded
-array in `src/pp_registry.c`. `plant_pump.c` no longer names modules by hand — it runs the array in
-two bands: a **CORE band** in `plant_pump_init()` (after the pump is parked OFF) and a **RADIO
-band** in `plant_pump_start()` (last). One in-process event (`pp_broadcast()`, `pp_event.h`) reaches
+`zn_module_t` (`src/private_include/zn_module.h`) and lives in an explicit, ordered, `#if`-guarded
+array in `src/zn_registry.c`. `zignode.c` no longer names modules by hand — it runs the array in
+two bands: a **CORE band** in `zignode_init()` (after the pump is parked OFF) and a **RADIO
+band** in `zignode_start()` (last). One in-process event (`zn_broadcast()`, `zn_event.h`) reaches
 every module's `on_event`, so "pump on" drives the LED, the log, the Zigbee report, the OLED and
-the buzzer with no orchestration code. Board selection is a Kconfig `choice` (`PLANT_PUMP_BOARD`),
+the buzzer with no orchestration code. Board selection is a Kconfig `choice` (`ZIGNODE_BOARD`),
 decoupled from the chip target, so two boards can share one chip (bare C6 vs C6+Expansion). See
 MODULES.md / BOARDS.md.
 
@@ -142,7 +142,7 @@ attributes are kept so an older Home Assistant setup does not break, but the eng
 schedule from the rule table — writing them changes nothing that waters.
 
 On/Off writes (EP10/11) land in the single `esp_zb_core_action_handler`,
-dispatched by `message->info.dst_endpoint`. EP10→`pp_pump_set`, EP11→`pp_we_set_enabled`.
+dispatched by `message->info.dst_endpoint`. EP10→`zn_pump_set`, EP11→`zn_we_set_enabled`.
 Custom-cluster writes update settings + persist to NVS — except `pump_mode` (0x0009),
 which calls `pump_set_mode`, and `ir_nec` (0x000A), which triggers a one-shot NEC
 transmit on the GPIO3 IR LED (command-style, not persisted).
@@ -154,10 +154,10 @@ interval-based auto-watering; wall-clock schedules are done in Home Assistant
 
 ### Event log (module `event_log.[ch]`)
 
-A bounded, wear-safe **persistent event ring** (`CONFIG_PLANT_PUMP_ENABLE_EVENTLOG`,
+A bounded, wear-safe **persistent event ring** (`CONFIG_ZIGNODE_ENABLE_EVENTLOG`,
 default y). Records live in a **dedicated `evtlog` NVS partition** (32 KB, separate
 from settings/network storage so logging can never wear those out — see the
-partition list below). Capacity is fixed (`CONFIG_PLANT_PUMP_EVENTLOG_CAPACITY`, default
+partition list below). Capacity is fixed (`CONFIG_ZIGNODE_EVENTLOG_CAPACITY`, default
 **256** events × **8 bytes** each); the ring **wraps around** (oldest overwritten) so
 it **can never fill up**, and flash writes are **debounced** so a burst of events
 costs at most one write — a dedicated partition + debouncing means it **can't wear
@@ -178,20 +178,20 @@ the firmware loads that record and refreshes `0x000B evtlog_count`,
 **Partitions** (`partitions.csv`): `nvs`, `otadata`, `phy_init`, `ota_0`, `ota_1`,
 `zb_storage`, `zb_fct`, and the dedicated **`evtlog`** (data/nvs, 32 KB) for this log.
 
-## 4. Modules (files under `components/plant_pump/src/`)
+## 4. Modules (files under `components/zignode/src/`)
 
-Everything below is component-private; `include/plant_pump.h` is the whole public API and
+Everything below is component-private; `include/zignode.h` is the whole public API and
 `main/app_main.c` is six lines. Headers live in `src/private_include/`. Each module exports a
-`pp_module_t`; the core drives them through the registry (§0). See MODULES.md to add one.
+`zn_module_t`; the core drives them through the registry (§0). See MODULES.md to add one.
 
 | File | Responsibility |
 |------|----------------|
-| `plant_pump.c` | Prologue (pump parked **before** NVS/radio via the one fatal `pp_pump_control_init`) + two registry loops; arms the pump/engine bridges last. Was `app_main`. |
-| `pp_registry.c` / `pp_module.h` / `pp_event.h` | THE ordered module array + `pp_registry_init_all/start_all`, the `pp_broadcast()` event fan-out, and the pump/engine→broadcast bridges. |
+| `zignode.c` | Prologue (pump parked **before** NVS/radio via the one fatal `zn_pump_control_init`) + two registry loops; arms the pump/engine bridges last. Was `app_main`. |
+| `zn_registry.c` / `zn_module.h` / `zn_event.h` | THE ordered module array + `zn_registry_init_all/start_all`, the `zn_broadcast()` event fan-out, and the pump/engine→broadcast bridges. |
 | `i2c_bus.c` | One lazily-created shared I2C master (Expansion Base) for the OLED + RTC. |
 | `board.c` / `board_pins.h` | Per-board GPIO/ADC map and early init. On the C6 it drives the RF switch and antenna select — without it 802.15.4 is ~30 dB down. |
 | `app_config.h` | Compile-time first-boot defaults. |
-| `pump_control.c` | `pp_pump_set`, mode, mutual exclusion, max-runtime watchdog, min-off cooldown, dry-run gate, the OTA maintenance lock, status flags. **Every** start goes through here. |
+| `pump_control.c` | `zn_pump_set`, mode, mutual exclusion, max-runtime watchdog, min-off cooldown, dry-run gate, the OTA maintenance lock, status flags. **Every** start goes through here. |
 | `moisture.c` | ADC oneshot on whichever Grove pin the active mode does not drive; calibration, %. |
 | `watering_program.c` | The rule model: 8 rules × 4 profiles + global limits, validated, CRC'd, versioned NVS blob with a debounced flush. Seeds rule 0 from legacy settings on upgrade — **disabled**. |
 | `watering_engine.c` | Evaluates the program on a 5 s tick and drives the pump. Fails **closed** on stale moisture, never stops a run it does not own, persists the daily budget so a reboot cannot refill it. Replaced the old interval scheduler. |

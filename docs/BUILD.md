@@ -3,7 +3,7 @@ SPDX-License-Identifier: MIT
 Copyright (c) 2026 Ilia Arestov
 -->
 
-# M5NanoH2 Plant Pump — Build & Flash
+# ZigNode — Build & Flash
 
 ESP-IDF **v5.4.1 or newer** (built/tested on **v5.4.4**; v5.3.3+ or v5.5+ also work),
 target **esp32h2** (RISC-V). Classic `esp_zb_*` Zigbee API (`esp-zigbee-lib` 1.6.x).
@@ -66,7 +66,7 @@ This firmware supports **two boards**, selected by the ESP-IDF target:
 | `esp32h2` | **M5Stack NanoH2** | WS2812 + blue LED + IR + on-board moisture ADC |
 | `esp32c6` | **Seeed XIAO ESP32-C6** | pump (D9/D10) + BOOT button + one on-board LED |
 
-Run these from the repo root (`m5nanoh2-plant-pump/`):
+Run these from the repo root (`zignode/`):
 
 ```bash
 get_idf                         # if not already sourced in this shell
@@ -141,9 +141,9 @@ The chip now sits in download mode; re-run `idf.py -p <port> flash`.
 idf.py menuconfig
 ```
 
-### Plant Pump (M5NanoH2) menu
+### ZigNode (M5NanoH2) menu
 
-Top-level menu **"Plant Pump (M5NanoH2)"** (`main/Kconfig.projbuild`), all default-on
+Top-level menu **"ZigNode (M5NanoH2)"** (`main/Kconfig.projbuild`), all default-on
 except IR:
 
 | Option | Default | Effect |

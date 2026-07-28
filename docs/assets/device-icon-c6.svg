@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT / Copyright (c) 2026 Ilia Arestov -->
-<!-- Plant Pump on Seeed XIAO ESP32-C6 — Zigbee2MQTT / Home Assistant device icon.
+<!-- ZigNode on Seeed XIAO ESP32-C6 — Zigbee2MQTT / Home Assistant device icon.
      Same plant-and-drop mark as device-icon.svg so the two boards read as one product;
      the card is blue instead of green, and carries a small "C6" tag, so a device list
      holding both boards can be told apart at a glance without reading the names. -->

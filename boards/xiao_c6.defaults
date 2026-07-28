@@ -1,4 +1,4 @@
 # Board profile: Seeed XIAO ESP32-C6 (bare). Wi-Fi + web + End-Device config comes from
 # sdkconfig.defaults.esp32c6 (auto-applied for the esp32c6 target). Pump on D9/D10.
 # Build with: tools/build_board.sh xiao_c6
-CONFIG_PLANT_PUMP_BOARD_XIAO_C6=y
+CONFIG_ZIGNODE_BOARD_XIAO_C6=y

@@ -1,0 +1,65 @@
+version: "2.0.0"
+
+description: >-
+  ZigNode — a modular ESP32 Zigbee/Wi-Fi node. One ESP-IDF component with a board-selectable
+  module registry; its flagship module is a safety-gated watering pump (max-runtime watchdog,
+  min-off cooldown, dry-run gate, 3-way relay/MOSFET drive) with soil-moisture auto-watering,
+  plus status LED, button gestures, a wear-safe persistent event log, optional OLED / buzzer /
+  RTC / microSD, a Wi-Fi web panel, and Zigbee Router endpoints with an OTA client. Boards:
+  M5Stack NanoH2 (ESP32-H2) and Seeed Studio XIAO ESP32-C6 (bare or on the Expansion Base).
+
+url: "https://github.com/ilia-ae/zignode"
+repository: "https://github.com/ilia-ae/zignode.git"
+documentation: "https://github.com/ilia-ae/zignode/tree/main/docs"
+issues: "https://github.com/ilia-ae/zignode/issues"
+discussion: "https://github.com/ilia-ae/zignode/discussions"
+changelog: "https://github.com/ilia-ae/zignode/blob/main/components/zignode/CHANGELOG.md"
+license: "MIT"
+
+maintainers:
+  - "Ilia Arestov <code@ilia.ae>"
+
+# For esp-idf-sbom / CycloneDX (generated in CI). CPE lets vulnerability scanners map this
+# component; supplier is the maintainer.
+sbom:
+  supplier: "Person: Ilia Arestov"
+  cpe: "cpe:2.3:a:ilia-ae:zignode:2.0.0:*:*:*:*:*:*:*"
+
+tags:
+  - zigbee
+  - pump
+  - irrigation
+  - watering
+  - soil-moisture
+  - home-assistant
+  - zigbee2mqtt
+  - ota
+  - esp32h2
+  - esp32c6
+
+# Only these two targets have a board pin map in this component. A build for any other
+# target would produce a device driving the wrong GPIOs, so fail loudly instead.
+# Adding a target is a patch release.
+targets:
+  - esp32h2
+  - esp32c6
+
+# Managed dependencies. Pin the CLASSIC esp_zb_* API line (1.6.x) — do NOT jump to 2.0.x
+# (new ezb_* API). Espressif's own examples pin both libs as ~1.6.0: this resolves to the
+# highest 1.6.x of each (esp-zigbee-lib 1.6.8 + esp-zboss-lib 1.6.4 — zboss numbers differ,
+# it has no 1.6.5+). led_strip is kept unconditional: an unreferenced archive links nothing,
+# and Kconfig-conditional rules are evaluated before there is an sdkconfig to read.
+dependencies:
+  idf: ">=5.4.1"   # ESP32-H2 rev v1.2 (ECO5) needs >=5.4.1 / 5.3.3 / 5.5 for working RF
+  espressif/esp-zigbee-lib: "~1.6.0"
+  espressif/esp-zboss-lib: "~1.6.0"
+  espressif/led_strip: "^2.5.0"
+  # mDNS (plantpump.local) is used only by the C6 Wi-Fi build; gate it on the target so an
+  # H2-only consumer never downloads it. Matches the per-target REQUIRES in CMakeLists.txt.
+  espressif/mdns:
+    version: "^1.2.0"
+    rules:
+      - if: "target == esp32c6"
+
+examples:
+  - path: examples/zignode_minimal

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT · Copyright (c) 2026 Ilia Arestov <code@ilia.ae> -->
 # Boards
 
-Board selection is **decoupled from the chip target** (`CONFIG_PLANT_PUMP_BOARD_*`, a Kconfig
+Board selection is **decoupled from the chip target** (`CONFIG_ZIGNODE_BOARD_*`, a Kconfig
 `choice`), because one chip can host more than one board — a bare Seeed XIAO ESP32-C6 and the same
 C6 on the Expansion Base are both `esp32c6`. The default tracks the target, so a plain
 `idf.py set-target` still picks the obvious board.
@@ -20,7 +20,7 @@ two `idf.py` builds for different chip targets running at once corrupt the share
 reason.
 
 To develop against a board in your main `build/` instead, select it in `menuconfig`
-(*Plant Pump → Target board*) or drop the profile line into your `sdkconfig.defaults`.
+(*ZigNode → Target board*) or drop the profile line into your `sdkconfig.defaults`.
 
 ## Config layering + build channels
 
@@ -53,9 +53,9 @@ clobber each other or your working tree.
 
 | Board | Chip | modelId | OTA type | Wi-Fi/web | moisture ADC | IR | OLED | buzzer | RTC | SD |
 |---|---|---|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| `m5nanoh2` | ESP32-H2 | `M5NanoH2.PlantPump` | `0x1011` | — | ✅ | ✅ | — | — | — | — |
-| `xiao_c6` | ESP32-C6 | `PlantPump.C6` | `0x1012` | ✅ | — | — | — | — | — | — |
-| `xiao_c6_exp` | ESP32-C6 | `PlantPump.C6Exp` | `0x1013` | ✅ | — | — | ✅ | ✅ | ✅ | ⚠️ off |
+| `m5nanoh2` | ESP32-H2 | `ZigNode.H2` | `0x1011` | — | ✅ | ✅ | — | — | — | — |
+| `xiao_c6` | ESP32-C6 | `ZigNode.C6` | `0x1012` | ✅ | — | — | — | — | — | — |
+| `xiao_c6_exp` | ESP32-C6 | `ZigNode.C6Exp` | `0x1013` | ✅ | — | — | ✅ | ✅ | ✅ | ⚠️ off |
 
 A module is compiled+run only when **its Kconfig is enabled AND the board has the hardware**
 (`BOARD_HAS_*` in `board_pins.h`). The modelId and OTA image type are distinct per board so
@@ -77,13 +77,13 @@ microSD SPI SCK D8=GPIO19 / MISO D9=GPIO20 / MOSI D10=GPIO18 / CS D2=GPIO2; user
 ## The SD ↔ pump pin conflict
 
 On the Expansion Base the microSD SPI pins **D9/D10 are the same pads as the pump** (transistor/
-relay). So `PLANT_PUMP_ENABLE_SD` is **off by default**. To use the SD card, relocate the pump to
+relay). So `ZIGNODE_ENABLE_SD` is **off by default**. To use the SD card, relocate the pump to
 free pins and enable SD:
 
 ```
-CONFIG_PLANT_PUMP_ENABLE_SD=y
-CONFIG_PLANT_PUMP_PIN_TRANSISTOR_GPIO=1     # move the active-HIGH pump pin (e.g. D0=GPIO0/A-pins)
-CONFIG_PLANT_PUMP_PIN_RELAY_GPIO=16         # move the active-LOW pump pin
+CONFIG_ZIGNODE_ENABLE_SD=y
+CONFIG_ZIGNODE_PIN_TRANSISTOR_GPIO=1     # move the active-HIGH pump pin (e.g. D0=GPIO0/A-pins)
+CONFIG_ZIGNODE_PIN_RELAY_GPIO=16         # move the active-LOW pump pin
 ```
 
 The overrides (`-1` = use the board default) are honoured in `board.c`. Pick free, non-strapping
@@ -91,13 +91,13 @@ GPIOs and rewire the pump accordingly.
 
 ## Adding a board
 
-1. Add a `config PLANT_PUMP_BOARD_<NAME>` to the `choice` in `Kconfig` (`depends on IDF_TARGET_*`),
+1. Add a `config ZIGNODE_BOARD_<NAME>` to the `choice` in `Kconfig` (`depends on IDF_TARGET_*`),
    and a per-board `OTA_IMAGE_TYPE` default.
 2. Add a branch to `board_pins.h`: `PIN_*` + the `BOARD_HAS_*` capability macros it wires.
 3. Give it a distinct `ZB_MODEL_NAME` in `zigbee_device.c`.
 4. Add `boards/<name>.defaults` and the name to `tools/build_board.sh`.
 
-No module or `plant_pump.c` edit is ever needed — the descriptor (`board.c`, populated from the
+No module or `zignode.c` edit is ever needed — the descriptor (`board.c`, populated from the
 `BOARD_HAS_*` macros) and the registry do the rest. For a one-off board you don't want to upstream,
-select `CONFIG_PLANT_PUMP_BOARD_CUSTOM` and put a `board_pins_custom.h` on the include path (plus,
-if you like, a weak `pp_board()` override).
+select `CONFIG_ZIGNODE_BOARD_CUSTOM` and put a `board_pins_custom.h` on the include path (plus,
+if you like, a weak `zn_board()` override).

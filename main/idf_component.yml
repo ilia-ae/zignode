@@ -1,5 +1,5 @@
-# The app itself has no managed dependencies — they belong to the plant_pump component
-# (components/plant_pump/idf_component.yml). A local components/ dir always wins over the
-# registry, so plant_pump is NOT listed here and is never downloaded.
+# The app itself has no managed dependencies — they belong to the zignode component
+# (components/zignode/idf_component.yml). A local components/ dir always wins over the
+# registry, so zignode is NOT listed here and is never downloaded.
 dependencies:
   idf: ">=5.3"

@@ -12,7 +12,7 @@ body:
     id: versions
     attributes:
       label: Firmware + ESP-IDF version
-      placeholder: "plant_pump 2.0.0, ESP-IDF v5.4.4"
+      placeholder: "zignode 2.0.0, ESP-IDF v5.4.4"
     validations: { required: true }
   - type: textarea
     id: what

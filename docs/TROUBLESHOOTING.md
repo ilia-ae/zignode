@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MIT / Copyright (c) 2026 Ilia Arestov -->
 
-# M5NanoH2 Plant Pump — Troubleshooting: "boots fine but never joins Zigbee"
+# ZigNode — Troubleshooting: "boots fine but never joins Zigbee"
 
 ## TL;DR
 
@@ -41,7 +41,7 @@ Espressif advisory **AR2025-002** documents this. Native H2 v1.2 support ships i
    idf.py flash
    ```
 
-**Result:** RX came alive; the device **joined Zigbee2MQTT**; the external converter recognized it (`ilia-ae/M5NanoH2-PlantPump`); Home Assistant entities were published; and **HA → device control was verified**.
+**Result:** RX came alive; the device **joined Zigbee2MQTT**; the external converter recognized it (`ilia-ae/M5NanoH2-ZigNode`); Home Assistant entities were published; and **HA → device control was verified**.
 
 ## How it was diagnosed (ZBOSS trace)
 

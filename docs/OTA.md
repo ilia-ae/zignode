@@ -3,14 +3,14 @@ SPDX-License-Identifier: MIT
 Copyright (c) 2026 Ilia Arestov
 -->
 
-# M5NanoH2 Plant Pump — Zigbee OTA
+# ZigNode — Zigbee OTA
 
 Firmware updates ship over **Zigbee OTA** (ZCL OTA Upgrade cluster), not USB.
 The device is an OTA **client** on EP10; a coordinator/OTA server (Zigbee2MQTT,
 ZHA, or the SDK `ota_server` example) hosts the image and pushes it. Two flash
 slots (`ota_0` / `ota_1`) let a bad image roll back.
 
-Requires `CONFIG_PLANT_PUMP_ENABLE_OTA=y` (default). The OTA client cluster is added in
+Requires `CONFIG_ZIGNODE_ENABLE_OTA=y` (default). The OTA client cluster is added in
 `zigbee_device.c::create_ota_cluster()`.
 
 ---
@@ -41,9 +41,9 @@ typed in twice:
 | Field | Value | Where |
 |---|---|---|
 | Manufacturer code | `0x131B` | `OTA_UPGRADE_MANUFACTURER` (== `PUMP_MANUF_CODE`) |
-| Image type — **ESP32-H2** | `0x1011` | `CONFIG_PLANT_PUMP_OTA_IMAGE_TYPE` |
-| Image type — **ESP32-C6** | `0x1012` | `CONFIG_PLANT_PUMP_OTA_IMAGE_TYPE` |
-| File version (current) | `0x01010101` | `CONFIG_PLANT_PUMP_OTA_FILE_VERSION` |
+| Image type — **ESP32-H2** | `0x1011` | `CONFIG_ZIGNODE_OTA_IMAGE_TYPE` |
+| Image type — **ESP32-C6** | `0x1012` | `CONFIG_ZIGNODE_OTA_IMAGE_TYPE` |
+| File version (current) | `0x01010101` | `CONFIG_ZIGNODE_OTA_FILE_VERSION` |
 | HW version | `0x0101` | `OTA_UPGRADE_HW_VERSION` |
 | Max data size / chunk | `223` | `OTA_UPGRADE_MAX_DATA_SIZE` |
 
@@ -52,17 +52,17 @@ typed in twice:
 > `zigbee-herdsman`'s `findMatchingOtaImage`; `modelId` is an *optional* extra filter).
 > Give the H2 and the C6 the same image type and Zigbee2MQTT will happily push an
 > ESP32-C6 image to an ESP32-H2 — a different chip, so the bootloader rejects it and the
-> board sits on the rollback path. Add a new value in `CONFIG_PLANT_PUMP_OTA_IMAGE_TYPE`
+> board sits on the rollback path. Add a new value in `CONFIG_ZIGNODE_OTA_IMAGE_TYPE`
 > for every new board, and set `modelId` in the index as a second line of defence.
 
 **The new image's file version MUST be strictly greater than the version the device is
-currently running**, or the update is never offered. Treat `PLANT_PUMP_OTA_FILE_VERSION`
+currently running**, or the update is never offered. Treat `ZIGNODE_OTA_FILE_VERSION`
 as an opaque counter and add one per release — v1.0.0 shipped a hard-coded `0x01010100`,
 so v1.1.0 is `0x01010101`. The human-readable version lives in the Basic cluster's
 `swBuildId` (what Home Assistant shows) and is set by `ZB_SW_BUILD_ID`.
 
 > The Basic-cluster identity strings are `manufacturerName = "ilia-ae"` and
-> `modelID = "M5NanoH2.PlantPump"` / `"PlantPump.C6"` (`ZB_MANUF_NAME` / per-board
+> `modelID = "ZigNode.H2"` / `"ZigNode.C6"` (`ZB_MANUF_NAME` / per-board
 > `ZB_MODEL_NAME`). Keep the Z2M converter's `zigbeeModel`/`vendor` in sync with these.
 
 ---
@@ -75,7 +75,7 @@ version out of that header. `tools/make_ota.py` writes exactly that container.
 
 ```bash
 idf.py set-target esp32c6 && idf.py build       # or esp32h2
-tools/make_ota.py --build-dir build --out dist/plant-pump-c6-1.1.0.ota
+tools/make_ota.py --build-dir build --out dist/zignode-c6-1.1.0.ota
 ```
 
 Everything comes out of **one build directory** — the binary from
@@ -88,7 +88,7 @@ offered forever.
 It prints what it wrote, including the `sha512` you can paste into the index:
 
 ```
-dist/plant-pump-c6-1.1.0.ota
+dist/zignode-c6-1.1.0.ota
   target        esp32c6
   manufacturer  0x131b
   image type    0x1012
@@ -115,7 +115,7 @@ slot on the next reset unless the image confirms itself**.
 > not `PENDING_VERIFY`, so `idf.py flash` can never put you on the rollback path. Only
 > OTA-installed images can, and their fallback is the image they replaced.
 
-**`components/plant_pump/src/ota_guard.c` owns the confirmation.** It deliberately does
+**`components/zignode/src/ota_guard.c` owns the confirmation.** It deliberately does
 *not* call `esp_ota_mark_app_valid_cancel_rollback()` at the end of init — reaching the
 end of init proves almost nothing, since a broken image gets there too. It polls every
 5 s and confirms only when:
@@ -123,10 +123,10 @@ end of init proves almost nothing, since a broken image gets there too. It polls
 | Condition | Kconfig | Why |
 |---|---|---|
 | The pump is parked | — (no fallback, ever) | An image whose first act is to latch the pump on is precisely what rollback is for |
-| Zigbee has joined | `PLANT_PUMP_OTA_CONFIRM_DELAY_S` (60 s) | If the image cannot be reached, it cannot be fixed |
-| …or the fallback elapsed | `PLANT_PUMP_OTA_CONFIRM_FALLBACK_S` (600 s) | A coordinator that is simply switched off is not the image's fault |
+| Zigbee has joined | `ZIGNODE_OTA_CONFIRM_DELAY_S` (60 s) | If the image cannot be reached, it cannot be fixed |
+| …or the fallback elapsed | `ZIGNODE_OTA_CONFIRM_FALLBACK_S` (600 s) | A coordinator that is simply switched off is not the image's fault |
 
-Either outcome lands in the event log (`OTA` / `PP_OTA_EVT_CONFIRMED` or
+Either outcome lands in the event log (`OTA` / `ZN_OTA_EVT_CONFIRMED` or
 `…_UNCONFIRMED`), so you can tell afterwards *why* an image was kept.
 
 ### Testing the gate without sitting through a transfer
@@ -180,15 +180,15 @@ The update lands via a reboot, and a reset leaves the relay's **active-LOW** con
 floating rather than driven off — so a reboot with the pump running can keep water
 flowing. `on_ota_value()` therefore:
 
-- **refuses the download outright if the pump is running** (`PP_OTA_EVT_REFUSED`); the
+- **refuses the download outright if the pump is running** (`ZN_OTA_EVT_REFUSED`); the
   coordinator can offer the image again a moment later. Interrupting a watering cycle is
   the lesser evil compared with rebooting mid-pulse, but declining is better than both.
-- takes a **maintenance lock** for the whole download (`pp_pump_inhibit()`), which refuses
+- takes a **maintenance lock** for the whole download (`zn_pump_inhibit()`), which refuses
   every start — manual and button presses included — and shows up as
   `PUMP_FLAG_INHIBITED` in `status_flags`.
 - parks the pump OFF explicitly before `esp_restart()`, belt and braces.
 - releases the lock on abort/error, **and** on a stall timeout
-  (`PLANT_PUMP_OTA_STALL_TIMEOUT_S`, 300 s) — a coordinator that vanishes mid-transfer
+  (`ZIGNODE_OTA_STALL_TIMEOUT_S`, 300 s) — a coordinator that vanishes mid-transfer
   never sends an abort, and a plant locked out until someone notices is not acceptable.
 
 The transfer itself: `esp_ota_begin` on `START` → `esp_ota_write` per `RECEIVE` chunk → on
@@ -205,7 +205,7 @@ Nothing is published anywhere: Z2M reads the image off its own disk.
 
 1. Copy the `.ota` into the Z2M **data dir** (`/config/zigbee2mqtt/` on Home Assistant OS):
    ```
-   /config/zigbee2mqtt/ota/plant-pump-c6-1.1.0.ota
+   /config/zigbee2mqtt/ota/zignode-c6-1.1.0.ota
    /config/zigbee2mqtt/ota-index.json      <- docs/zigbee2mqtt/ota-index.json
    ```
 2. Point Z2M at the index in `configuration.yaml`:
@@ -221,16 +221,16 @@ Nothing is published anywhere: Z2M reads the image off its own disk.
      `imageType` and `fileVersion`: herdsman parses them out of the `.ota` header itself.
      One less place for the numbers to disagree.
    - `modelId` is matched against the device's **Basic-cluster model id**
-     (`M5NanoH2.PlantPump` / `PlantPump.C6`), *not* the Z2M `model` name.
+     (`ZigNode.H2` / `ZigNode.C6`), *not* the Z2M `model` name.
    - `manufacturerName` is an **array** (`["ilia-ae"]`) — it is matched with `.includes()`.
    - The override index is prepended to the public one, so your entries win.
 
    `docs/zigbee2mqtt/ota-index.json` is ready to copy:
    ```json
    [
-     {"url": "ota/plant-pump-h2-1.1.0.ota", "modelId": "M5NanoH2.PlantPump",
+     {"url": "ota/zignode-h2-1.1.0.ota", "modelId": "ZigNode.H2",
       "manufacturerName": ["ilia-ae"]},
-     {"url": "ota/plant-pump-c6-1.1.0.ota", "modelId": "PlantPump.C6",
+     {"url": "ota/zignode-c6-1.1.0.ota", "modelId": "ZigNode.C6",
       "manufacturerName": ["ilia-ae"]}
    ]
    ```
@@ -247,7 +247,7 @@ Measured on a live network, not read from a manual:
 - After that reply the ZCL client **stops answering Image Notify until its query interval
   elapses**. With the ZCL default of 24 h, one check made the Update button fail with
   *"Device didn't respond to OTA request"* for a whole day. Hence
-  `CONFIG_PLANT_PUMP_OTA_QUERY_INTERVAL_MIN` (60 min): the device asks again on its own,
+  `CONFIG_ZIGNODE_OTA_QUERY_INTERVAL_MIN` (60 min): the device asks again on its own,
   so an image sitting in the index gets picked up unattended within the hour.
 - If the pump was running and the firmware **refused** the download, Z2M keeps the device
   marked busy until its own transfer timeout, and an immediate retry is rejected with
@@ -301,11 +301,11 @@ serves the image if the file version is higher. Same identity match rules as §2
 
 ## 6. Release checklist
 
-- [ ] Bump `CONFIG_PLANT_PUMP_OTA_FILE_VERSION` in `components/plant_pump/Kconfig`
+- [ ] Bump `CONFIG_ZIGNODE_OTA_FILE_VERSION` in `components/zignode/Kconfig`
       (> the deployed version) and `ZB_SW_BUILD_ID` to the new semver string.
 - [ ] `idf.py reconfigure` — a **newly added** Kconfig symbol is not picked up by a plain
       `idf.py build`, and neither is a changed default while an old `sdkconfig` exists.
-      Check the value that actually got built: `grep PLANT_PUMP_OTA build/config/sdkconfig.json`.
+      Check the value that actually got built: `grep ZIGNODE_OTA build/config/sdkconfig.json`.
 - [ ] Build **both** targets and package **both** — the image types differ, and an image
       for the wrong board is a boot failure.
 - [ ] Copy the `.ota` files + `ota-index.json` into the Z2M data dir; restart Z2M.

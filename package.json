@@ -1,12 +1,12 @@
 {
-  "name": "plant-pump-tooling",
+  "name": "zignode-tooling",
   "version": "2.0.0",
   "private": true,
   "description": "Lint/format/test config for the Zigbee2MQTT converter and the JS tools. Not the firmware.",
   "license": "MIT",
   "author": "Ilia Arestov <code@ilia.ae>",
   "scripts": {
-    "check": "node --check docs/zigbee2mqtt/m5nanoh2-plant-pump.js && node --check tools/check_web.js",
+    "check": "node --check docs/zigbee2mqtt/zignode.js && node --check tools/check_web.js",
     "lint": "eslint docs/zigbee2mqtt/*.js tools/*.js",
     "format:check": "prettier --check docs/zigbee2mqtt/*.js tools/*.js"
   },

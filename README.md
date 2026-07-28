@@ -3,17 +3,17 @@ SPDX-License-Identifier: MIT
 Copyright (c) 2026 Ilia Arestov
 -->
 
-# Plant Pump
+# ZigNode
 
-[![CI](https://github.com/ilia-ae/m5nanoh2-plant-pump/actions/workflows/ci.yml/badge.svg)](https://github.com/ilia-ae/m5nanoh2-plant-pump/actions/workflows/ci.yml)
-[![ESP Component Registry](https://components.espressif.com/components/ilia-ae/plant_pump/badge.svg)](https://components.espressif.com/components/ilia-ae/plant_pump)
+[![CI](https://github.com/ilia-ae/zignode/actions/workflows/ci.yml/badge.svg)](https://github.com/ilia-ae/zignode/actions/workflows/ci.yml)
+[![ESP Component Registry](https://components.espressif.com/components/ilia-ae/zignode/badge.svg)](https://components.espressif.com/components/ilia-ae/zignode)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Zigbee-controlled plant-watering pump firmware — a safety-first modular ESP-IDF component.**
-Drive a DC pump (MOSFET) or a mains pump (opto-relay), auto-water from a programmable rule engine
-(time / moisture / interval), and control it from Home Assistant / Zigbee2MQTT. Since **v2.0.0** it
-is a modular core that runs on multiple boards, with peripherals (Wi-Fi + web panel, OLED, buzzer,
-RTC, microSD) compiled in per board.
+**A modular ESP32 Zigbee/Wi-Fi node — safety-first firmware you extend with modules.**
+Its flagship module drives a DC pump (MOSFET) or a mains pump (opto-relay) and auto-waters from a
+programmable rule engine (time / moisture / interval), controllable from Home Assistant /
+Zigbee2MQTT. Since **v2.0.0** it is a modular core that runs on multiple boards, with peripherals
+(Wi-Fi + web panel, OLED, buzzer, RTC, microSD) compiled in per board.
 
 Built with ESP-IDF v5.4.1+ (v5.4.4; **≥5.4.1 is required** for the H2 v1.2/ECO5 silicon —
 see docs/BUILD.md) and the classic `esp-zigbee-lib` 1.6.x (`esp_zb_*`) API. Safety-first: the pump
@@ -122,7 +122,7 @@ endpoints surface as switches and a humidity sensor; the `0xFC00` config attribu
 (`max_runtime_s`, thresholds, calibration, `pump_mode`, `ir_nec`, …) surface as numbers plus
 a `pump_mode` enum.
 
-- **Zigbee2MQTT:** drop in the external converter at **`docs/zigbee2mqtt/m5nanoh2-plant-pump.js`**.
+- **Zigbee2MQTT:** drop in the external converter at **`docs/zigbee2mqtt/zignode.js`**.
 - **Home Assistant:** entity map and the auto-water blueprint live under **`docs/home-assistant/`**.
 - Endpoint / cluster / attribute reference and the pairing walkthrough: **[docs/ZIGBEE.md](docs/ZIGBEE.md)**.
 
@@ -149,19 +149,19 @@ See **[docs/DESIGN.md](docs/DESIGN.md)** §1–2 for the full wiring and control
 ## Repo layout
 
 ```
-m5nanoh2-plant-pump/
-├── CMakeLists.txt              project cmake (project m5nanoh2_plant_pump)
+zignode/
+├── CMakeLists.txt              project cmake (project m5nanoh2_zignode)
 ├── partitions.csv             dual-OTA (ota_0/ota_1) + zb_storage/zb_fct + evtlog layout
 ├── sdkconfig.defaults         Zigbee ZCZR defaults, 4 MB flash, OTA rollback ON
 ├── main/
-│   └── app_main.c             six lines: plant_pump_run(&cfg) — all logic is in the component
-├── components/plant_pump/     THE reusable component (esp32h2 + esp32c6)
-│   ├── include/plant_pump.h   the entire public API surface
-│   ├── Kconfig                CONFIG_PLANT_PUMP_* feature gates, target-aware defaults
+│   └── app_main.c             six lines: zignode_run(&cfg) — all logic is in the component
+├── components/zignode/     THE reusable component (esp32h2 + esp32c6)
+│   ├── include/zignode.h   the entire public API surface
+│   ├── Kconfig                CONFIG_ZIGNODE_* feature gates, target-aware defaults
 │   ├── idf_component.yml      registry metadata + pinned deps (esp-zigbee-lib, led_strip)
 │   ├── examples/              minimal app that consumes the component
 │   └── src/
-│       ├── plant_pump.c       boot-safe init order, wires the modules together
+│       ├── zignode.c       boot-safe init order, wires the modules together
 │       ├── board.c            per-board early init (C6: RF switch + antenna — load-bearing)
 │       ├── pump_control.c     THE choke-point: mode, max-runtime, min-off, dry-run, OTA lock
 │       ├── watering_program.c rules/profiles/limits model, versioned CRC'd NVS blob

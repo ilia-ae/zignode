@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Question / discussion
-    url: https://github.com/ilia-ae/m5nanoh2-plant-pump/discussions
+    url: https://github.com/ilia-ae/zignode/discussions
     about: Ask about usage, boards, or Home Assistant / Zigbee2MQTT setup.

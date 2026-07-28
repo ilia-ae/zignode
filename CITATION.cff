@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this firmware or its design, please cite it."
-title: "M5NanoH2 Plant Pump — a Zigbee plant-watering pump controller"
+title: "ZigNode — a modular ESP32 Zigbee/Wi-Fi node (auto-watering pump + expansion modules)"
 abstract: >-
   ESP-IDF firmware for the M5Stack M5NanoH2 (ESP32-H2) that drives a water pump
   for plant irrigation through two selectable actuator paths (an active-low relay
@@ -16,7 +16,7 @@ authors:
     email: code@ilia.ae
 date-released: 2026-07-15
 license: MIT
-repository-code: "https://github.com/ilia-ae/m5nanoh2-plant-pump"
+repository-code: "https://github.com/ilia-ae/zignode"
 keywords:
   - esp32-h2
   - zigbee

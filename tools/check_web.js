@@ -19,7 +19,7 @@
  */
 const fs = require('fs'), vm = require('vm'), path = require('path');
 
-const PAGE = path.join(__dirname, '..', 'components/plant_pump/src/web/index.html');
+const PAGE = path.join(__dirname, '..', 'components/zignode/src/web/index.html');
 const host = process.argv[2];
 const html = fs.readFileSync(PAGE, 'utf8');
 const script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
@@ -72,9 +72,9 @@ const renderWith = async (status, rules, log) => {
     if (host) { const r = await fetch(host + p); return r.json(); }
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   };
-  const status = await grab('/api/status', '/tmp/pp_st.json');
-  const rules  = await grab('/api/rules',  '/tmp/pp_rl.json');
-  const log    = await grab('/api/log',    '/tmp/pp_lg.json');
+  const status = await grab('/api/status', '/tmp/zn_st.json');
+  const rules  = await grab('/api/rules',  '/tmp/zn_rl.json');
+  const log    = await grab('/api/log',    '/tmp/zn_lg.json');
 
   const g = await renderWith(status, rules, log);
   const rows = id => (g[id].innerHTML.match(/<tr>/g) || []).length;

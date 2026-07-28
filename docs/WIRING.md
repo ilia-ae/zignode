@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Ilia Arestov -->
 
-# M5NanoH2 Plant Pump — Wiring & External Circuitry
+# ZigNode — Wiring & External Circuitry
 
 Companion to [`DESIGN.md`](DESIGN.md) §1-2 (the pin map and the control/safety
 invariants). This doc is the build sheet: how to wire the two actuator options,
@@ -10,7 +10,7 @@ boot-safe. The firmware assumes these passives are present — they are not
 optional decoration, they are the primary OFF guarantee during the window before
 firmware runs.
 
-Board facts used below come straight from `components/plant_pump/src/private_include/board_pins.h`:
+Board facts used below come straight from `components/zignode/src/private_include/board_pins.h`:
 
 | Silkscreen | GPIO | ADC | Firmware role |
 |-----------|------|-----|---------------|
@@ -238,7 +238,7 @@ both sets on hand.
 
 ### Cross-references
 - Pin map & control invariants: [`DESIGN.md`](DESIGN.md) §1-2
-- Firmware constants: `components/plant_pump/src/private_include/board_pins.h` (`PUMP_RELAY_PIN`, `PUMP_TRANSISTOR_PIN`,
+- Firmware constants: `components/zignode/src/private_include/board_pins.h` (`PUMP_RELAY_PIN`, `PUMP_TRANSISTOR_PIN`,
   `*_OFF_LEVEL`, `MOISTURE_ADC_CH_*`)
 - Control/safety rationale (source): research notes, "Water Pump Controller on
   ESP32-H2 — Control, Safety & Local UI Design"

@@ -3,7 +3,7 @@
 
 # Third-Party Notices
 
-This project (M5NanoH2 Plant Pump firmware) is licensed under the **MIT License**
+This project (ZigNode firmware) is licensed under the **MIT License**
 (see `LICENSE`). It reuses, adapts, or references the third-party materials listed
 below. Attribution and license terms follow. Where a file was copied verbatim, its
 original upstream `SPDX-License-Identifier` header is retained in-tree; the mapping
@@ -51,7 +51,7 @@ public domain (**Unlicense / CC0-1.0**). Used as reference/fallback for
 
 ### RMT IR NEC transceiver — Apache-2.0 — optional
 
-The optional IR-TX feature (`main/ir_blaster.c`, GPIO3, gated by `CONFIG_PLANT_PUMP_ENABLE_IR`)
+The optional IR-TX feature (`main/ir_blaster.c`, GPIO3, gated by `CONFIG_ZIGNODE_ENABLE_IR`)
 vendors the NEC RMT encoder (`rmt_new_ir_nec_encoder` + its `encode`/`reset`/`del`
 callbacks and the `ir_nec_scan_code_t` / `ir_nec_encoder_config_t` types) near-verbatim
 from the ESP-IDF RMT IR NEC transceiver example. That block carries its original

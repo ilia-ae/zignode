@@ -13,7 +13,7 @@ binary it did not build — an .ota whose header disagrees with what the device 
 either never offered or offered forever.
 
 Usage:
-    tools/make_ota.py --build-dir build --out dist/plant-pump-c6-1.1.0.ota
+    tools/make_ota.py --build-dir build --out dist/zignode-c6-1.1.0.ota
 
 Layout produced (ZCL 11.4, one sub-element):
     offset  size  field
@@ -60,12 +60,12 @@ def load_build(build_dir: Path) -> dict:
     desc = json.loads(desc_path.read_text())
     cfg = json.loads(cfg_path.read_text())
 
-    if not cfg.get("PLANT_PUMP_ENABLE_OTA"):
+    if not cfg.get("ZIGNODE_ENABLE_OTA"):
         sys.exit(f"{cfg_path}: this build has OTA disabled — nothing to package")
     try:
         identity = {
-            "image_type": cfg["PLANT_PUMP_OTA_IMAGE_TYPE"],
-            "file_version": cfg["PLANT_PUMP_OTA_FILE_VERSION"],
+            "image_type": cfg["ZIGNODE_OTA_IMAGE_TYPE"],
+            "file_version": cfg["ZIGNODE_OTA_FILE_VERSION"],
         }
     except KeyError as e:
         sys.exit(f"{cfg_path}: missing {e.args[0]} — run 'idf.py reconfigure' and rebuild")
@@ -113,7 +113,7 @@ def main() -> int:
     b = load_build(args.build_dir)
     manufacturer = int(args.manufacturer, 16) if args.manufacturer.lower().startswith("0x") \
         else int(args.manufacturer)
-    header_string = args.header_string or f"plant_pump {b['target']} {b['file_version']:#010x}"
+    header_string = args.header_string or f"zignode {b['target']} {b['file_version']:#010x}"
 
     image = build_ota(b["payload"], manufacturer, b["image_type"], b["file_version"], header_string)
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -1,7 +1,7 @@
 # ---- Target ----
 # Choose the board/target with `idf.py set-target esp32h2` (M5NanoH2) or
 # `idf.py set-target esp32c6` (Seeed XIAO C6). Per-board feature defaults (IR + on-board
-# moisture only on the H2) live in the plant_pump component's own Kconfig, so no
+# moisture only on the H2) live in the zignode component's own Kconfig, so no
 # per-target defaults file is needed. Do NOT hardcode CONFIG_IDF_TARGET here.
 
 # ---- Flash size: 4 MB (both M5NanoH2 and XIAO-C6 have 4 MB; the dual-OTA table
@@ -17,7 +17,7 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_ZB_ENABLED=y
 # Pin join to the coordinator's channel (this deployment's Z2M/UZG-01 is on channel 11).
 # Set to 0 to scan all channels.
-CONFIG_PLANT_PUMP_ZB_PRIMARY_CHANNEL=11
+CONFIG_ZIGNODE_ZB_PRIMARY_CHANNEL=11
 # Role: Coordinator/Router build so we can run as a mains-powered ROUTER (ZR).
 # To build a sleepy End Device instead, set CONFIG_ZB_ZED=y (and remove ZCZR).
 CONFIG_ZB_ZCZR=y
@@ -46,7 +46,7 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 #      and stays compatible with older H2 silicon. ----
 
 # ---- Bootloader: app rollback ON. An OTA image boots in PENDING_VERIFY and is reverted on
-#      the next reboot unless it confirms itself; components/plant_pump/src/ota_guard.c does
+#      the next reboot unless it confirms itself; components/zignode/src/ota_guard.c does
 #      that only after the pump is parked and Zigbee has joined.
 #      The old worry here was "with only ota_0 flashed, a crash rolls back to an empty slot".
 #      It does not apply: ota_data_initial.bin leaves the state UNDEFINED, not PENDING_VERIFY,

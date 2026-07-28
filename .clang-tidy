@@ -19,4 +19,4 @@ Checks: >
   -clang-analyzer-security.insecureAPI.strcpy,
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
 WarningsAsErrors: ''
-HeaderFilterRegex: 'components/plant_pump/src/.*'
+HeaderFilterRegex: 'components/zignode/src/.*'
