@@ -1,0 +1,3 @@
+# Board profile: M5Stack NanoH2 (ESP32-H2). Zigbee-only; moisture ADC + IR default on for this
+# board via the component Kconfig. Build with: tools/build_board.sh m5nanoh2
+CONFIG_PLANT_PUMP_BOARD_M5NANOH2=y

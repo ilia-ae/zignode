@@ -18,6 +18,7 @@
 #include "board.h"
 #include "i2c_bus.h"
 #include "time_source.h"
+#include "pp_timeconv.h"
 #include "esp_log.h"
 #include <time.h>
 
@@ -31,16 +32,8 @@ static i2c_master_dev_handle_t s_dev;
 static inline int bcd2dec(uint8_t b) { return (b >> 4) * 10 + (b & 0x0F); }
 static inline uint8_t dec2bcd(int d)  { return (uint8_t)(((d / 10) << 4) | (d % 10)); }
 
-/* Days-from-epoch to Unix seconds for a UTC calendar date — avoids timegm() (not in newlib). */
-static int64_t ymd_to_unix(int year, int mon, int day, int hh, int mm, int ss)
-{
-    static const int cum[] = {0,31,59,90,120,151,181,212,243,273,304,334};
-    int64_t days = (int64_t)(year - 1970) * 365 + (year - 1969) / 4
-                 - (year - 1901) / 100 + (year - 1601) / 400;
-    days += cum[mon - 1] + (day - 1);
-    if (mon > 2 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)) days += 1;
-    return days * 86400 + (int64_t)hh * 3600 + mm * 60 + ss;
-}
+/* pp_ymd_to_unix() (pp_timeconv.h) turns the RTC's UTC calendar date into Unix seconds — pure,
+ * host-tested, and avoids timegm() (not in newlib). */
 
 static esp_err_t dev_open(void)
 {
@@ -73,7 +66,7 @@ static esp_err_t rtc_init(void)
     int mon  = bcd2dec(b[5] & 0x1F);              /* b[4]=weekday (ignored); b[5] bit7=century */
     int year = 2000 + bcd2dec(b[6]) + ((b[5] & 0x80) ? 100 : 0);
 
-    int64_t unix_s = ymd_to_unix(year, mon, day, hour, min, sec);
+    int64_t unix_s = pp_ymd_to_unix(year, mon, day, hour, min, sec);
     ESP_LOGI(TAG, "PCF8563 read: %04d-%02d-%02d %02d:%02d:%02d UTC (unix %lld)",
              year, mon, day, hour, min, sec, (long long)unix_s);
     pp_time_from_rtc((uint32_t)unix_s);           /* lowest precedence; adopt() vets plausibility */

@@ -1,0 +1,5 @@
+# Board profile: Seeed XIAO ESP32-C6 on the Expansion Base. Same C6 Wi-Fi/End-Device config as the
+# bare board (sdkconfig.defaults.esp32c6), plus the OLED / buzzer / RTC modules (default y for this
+# board via Kconfig). SD stays OFF: its SPI pins overlap the pump — see docs/BOARDS.md to enable it
+# with the pump-pin overrides. Build with: tools/build_board.sh xiao_c6_exp
+CONFIG_PLANT_PUMP_BOARD_XIAO_C6_EXP=y
