@@ -1,0 +1,21 @@
+---
+# Advisory formatting, tuned to the existing hand-written style (functions get their brace on the
+# next line; control statements are K&R; 4-space; ~100 cols). Applied CHECK-ONLY in CI/pre-commit
+# so it flags drift without churning the tree. See .pre-commit-config.yaml.
+Language:        Cpp
+BasedOnStyle:    LLVM
+IndentWidth:     4
+TabWidth:        4
+UseTab:          Never
+ColumnLimit:     100
+BreakBeforeBraces: Linux
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortLoopsOnASingleLine: true
+AlignConsecutiveMacros: AcrossComments
+AlignTrailingComments: true
+PointerAlignment: Right
+SpaceAfterCStyleCast: false
+SortIncludes:    Never
+KeepEmptyLinesAtTheStartOfBlocks: false

@@ -1,0 +1,70 @@
+# CI: build every board, run the host tests, lint. SPDX-License-Identifier: MIT
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**', 'chore/**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build ${{ matrix.board }} (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { board: m5nanoh2,    target: esp32h2 }
+          - { board: xiao_c6,     target: esp32c6 }
+          - { board: xiao_c6_exp, target: esp32c6 }
+    steps:
+      - uses: actions/checkout@v4
+      # Builds via tools/build_board.sh <board> inside the official IDF docker (toolchain + the
+      # component manager for managed deps). Each board is a separate job -> never concurrent,
+      # so the shared managed_components/ can't corrupt.
+      - name: Build ${{ matrix.board }}
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.4
+          target: ${{ matrix.target }}
+          path: '.'
+          command: tools/build_board.sh ${{ matrix.board }}
+
+  host-tests:
+    name: host tests (no hardware)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: RTC date math
+        run: cc -Icomponents/plant_pump/src/private_include -Wall -Wextra -O2 test/host/test_timeconv.c -o /tmp/tc && /tmp/tc
+      - name: Registry pump-safety ordering
+        run: python3 test/host/test_registry_order.py
+      - name: Z2M converter syntax
+        run: node --check docs/zigbee2mqtt/m5nanoh2-plant-pump.js && node --check tools/check_web.js
+
+  lint:
+    name: lint (advisory)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: pre-commit
+        uses: pre-commit/action@v3.0.1
+        continue-on-error: true            # advisory-first; tighten to blocking later
+      - name: eslint
+        run: npx --yes eslint@9 docs/zigbee2mqtt/*.js tools/*.js
+        continue-on-error: true
+      - name: clang-format check
+        run: |
+          find components/plant_pump/src -name '*.c' -o -name '*.h' | xargs clang-format --dry-run --Werror
+        continue-on-error: true

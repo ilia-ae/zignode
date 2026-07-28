@@ -1,0 +1,13 @@
+name: Feature request
+description: Suggest a capability, module, or board.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do, and why?
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: How might it work? (a module? a board? a Zigbee attribute?)

@@ -1,0 +1,27 @@
+# pre-commit hooks.  Install:  pipx install pre-commit && pre-commit install
+# clang-format and eslint run CHECK-ONLY in CI (advisory), so committing never reformats the tree.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: '\.md$'
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: ['--fix=lf']
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-executables-have-shebangs
+      - id: check-added-large-files
+        args: ['--maxkb=256']
+        exclude: '(\.png$|\.ots$)'
+  - repo: https://github.com/codespell-project/codespell
+    rev: v2.3.0
+    hooks:
+      - id: codespell
+        args: ['--skip=*.ots,*.png,*.svg,*.lock,build*,dist,managed_components', '-L=ser,parms,nd,te']
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      - id: ruff

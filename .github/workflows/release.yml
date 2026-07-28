@@ -1,0 +1,59 @@
+# Release: on a v* tag, publish the component to the ESP Component Registry and cut a GitHub
+# release with per-board binaries. Publishing fires ONLY on a tag you push, so it stays your
+# explicit go/no-go. SPDX-License-Identifier: MIT
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-registry:
+    name: publish to ESP Component Registry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Needs repo secret IDF_COMPONENT_API_TOKEN (Settings -> Secrets and variables -> Actions).
+      # The registry generates the component SBOM from the manifest `sbom:` field.
+      - name: Upload plant_pump
+        uses: espressif/upload-components-ci-action@v2
+        with:
+          name: plant_pump
+          namespace: ilia-ae
+          directories: components/plant_pump
+          api_token: ${{ secrets.IDF_COMPONENT_API_TOKEN }}
+
+  release:
+    name: GitHub release + per-board binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build all boards (release channel)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.4
+          path: '.'
+          command: tools/build_board.sh all:release
+      - name: Collect binaries
+        run: |
+          mkdir -p out
+          for b in m5nanoh2 xiao_c6 xiao_c6_exp; do
+            f=$(ls build."$b".release/*.bin 2>/dev/null | grep -Ev 'bootloader|partition' | head -1)
+            [ -n "$f" ] && cp "$f" "out/plant_pump-${b}-${GITHUB_REF_NAME}.bin"
+          done
+          ls -la out
+      - name: Extract CHANGELOG section
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk "/^## \\[$ver\\]/{f=1;print;next} /^## \\[/{f=0} f" components/plant_pump/CHANGELOG.md > out/notes.md
+          [ -s out/notes.md ] || echo "See CHANGELOG.md" > out/notes.md
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: out/notes.md
+          generate_release_notes: true
+          files: out/plant_pump-*.bin

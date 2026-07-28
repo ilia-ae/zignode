@@ -1,0 +1,22 @@
+# Static analysis for the firmware. Run with the clang toolchain: `idf.py clang-check`
+# (IDF_TOOLCHAIN=clang). Advisory in CI (report, don't block) — see .github/workflows/ci.yml.
+# The disabled checks are noisy on embedded C (magic numbers everywhere, short loop vars, and
+# swappable same-type params are idiomatic here).
+Checks: >
+  clang-analyzer-*,
+  bugprone-*,
+  performance-*,
+  readability-*,
+  misc-*,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity,
+  -readability-braces-around-statements,
+  -readability-isolate-declaration,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -misc-include-cleaner,
+  -clang-analyzer-security.insecureAPI.strcpy,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+WarningsAsErrors: ''
+HeaderFilterRegex: 'components/plant_pump/src/.*'

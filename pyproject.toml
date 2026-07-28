@@ -1,0 +1,12 @@
+# Ruff config for the Python tools (tools/*.py, test/host/*.py). Not a packaged project.
+[tool.ruff]
+target-version = "py38"
+line-length = 120
+extend-exclude = ["build", "build.*", "managed_components", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = [
+  "E501",  # long lines in table/formatting code are fine
+  "E701",  # multiple statements on one line (terse tool scripts)
+]

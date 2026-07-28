@@ -1,0 +1,30 @@
+# https://editorconfig.org — matches the existing hand-formatted style.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{c,h,cpp,hpp}]
+indent_size = 4
+max_line_length = 100
+
+[*.{js,json,yml,yaml}]
+indent_size = 2
+
+[*.py]
+indent_size = 4
+
+[*.md]
+trim_trailing_whitespace = false   # two trailing spaces = a hard line break
+
+[Makefile]
+indent_style = tab
+
+[{Kconfig,Kconfig.projbuild}]
+indent_style = space
+indent_size = 4
