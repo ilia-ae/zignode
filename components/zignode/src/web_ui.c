@@ -20,6 +20,7 @@ static const char *TAG = "web";
 #include <stdlib.h>
 #include <ctype.h>
 #include <time.h>
+#include <sys/time.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -167,9 +168,15 @@ static esp_err_t h_status(httpd_req_t *req)
     esp_app_get_elf_sha256(elf_sha, sizeof(elf_sha));
     const esp_app_desc_t *appd = esp_app_get_description();
 
+    /* Epoch milliseconds, so the panel can run a smooth clock between polls instead of showing a
+     * value that only moves every few seconds. The browser interpolates from this + utc_offset. */
+    struct timeval tvnow;
+    gettimeofday(&tvnow, NULL);
+    uint64_t epoch_ms = (uint64_t)tvnow.tv_sec * 1000ULL + (uint64_t)(tvnow.tv_usec / 1000);
+
     char buf[2688];
     int n = snprintf(buf, sizeof(buf),
-        "{\"version\":\"%s\",\"app_sha\":\"%s\",\"idf_ver\":\"%s\","
+        "{\"version\":\"%s\",\"app_sha\":\"%s\",\"idf_ver\":\"%s\",\"epoch_ms\":%llu,"
         "\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
         "\"moisture\":%d,\"moisture_age\":%u,\"moisture_src\":%d,"
         "\"pump_elapsed\":%u,\"pump_left\":%u,"
@@ -194,7 +201,7 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"ping_avg\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
         "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\",\"utc_offset\":%ld,"
         "\"time_zb_syncs\":%lu,\"time_sntp_syncs\":%lu,\"time_offset\":%ld}",
-        zignode_version(), elf_sha, appd ? appd->idf_ver : "?",
+        zignode_version(), elf_sha, appd ? appd->idf_ver : "?", (unsigned long long)epoch_ms,
         zn_pump_is_on() ? 1 : 0, zn_we_is_enabled() ? 1 : 0,
         (int)zn_we_state(), (int)zn_we_last_veto(), moist, (unsigned)age, (int)src,
         (unsigned)zn_pump_elapsed_s(), (unsigned)zn_pump_remaining_s(),

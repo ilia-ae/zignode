@@ -331,8 +331,21 @@ menu "ZigNode"
         default y if ZIGNODE_BOARD_XIAO_C6_EXP
         default n
         help
-            A small status screen: pump state, soil moisture, Zigbee/Wi-Fi, the mDNS name and
-            alerts. Needs a board with an I2C OLED (Seeed XIAO Expansion Base).
+            A paged status screen: pump/soil, Zigbee link, Wi-Fi, system health and the clock,
+            each with an icon, plus a live seconds+milliseconds clock pinned to the bottom row.
+            Needs a board with an I2C OLED (Seeed XIAO Expansion Base).
+
+    config ZIGNODE_OLED_PAGE_SECONDS
+        int "Seconds to show each OLED page before turning to the next"
+        depends on ZIGNODE_ENABLE_OLED
+        range 2 60
+        default 5
+        help
+            The display cycles through its pages on its own — there is no spare button to page
+            with (the one button is the pump/automation/factory-reset control, and remapping it
+            would put a safety control behind a UI gesture). Any state change (pump on/off,
+            automation, faults) jumps back to the Home page and restarts this dwell, so the thing
+            you care about is on screen when it happens.
 
     config ZIGNODE_ENABLE_BEEPER
         bool "Enable buzzer (audible cues)"

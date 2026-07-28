@@ -23,6 +23,19 @@ M5NanoH2 and bare XIAO-C6 behave exactly as before.
   SNTP provides the time, which then writes the RTC and clears VL.
 
 ### Added
+- **The OLED is now a paged dashboard, not one fixed screen.** Five pages — Home (pump / soil /
+  automation / usage), Zigbee (channel, PAN, parent + LQI/RSSI, "when the coordinator last saw us"),
+  Wi-Fi (IP, mDNS, ping, window, antenna), System (uptime, heap, temperature, CPU, events) and Clock
+  (date, source, sync age, drift, UTC offset) — each with an 8×8 icon and page-indicator pips. It
+  cycles on its own every `ZIGNODE_OLED_PAGE_SECONDS` (default 5); any state change jumps back to
+  Home and restarts the dwell, so what just happened is what you see. The single button is left
+  alone deliberately — it is the pump/automation/factory-reset control, and paging is not worth
+  putting a safety control behind a UI gesture.
+- **Live clock with milliseconds**, pinned to the bottom row of every OLED page and shown in the web
+  panel header. On the display this needs ~10 Hz, so only the bottom 128-byte band is rewritten
+  (~3 ms) instead of the whole framebuffer (~25 ms) — the I²C bus is shared with the RTC. In the
+  panel the device sends `epoch_ms` and the browser interpolates locally, rendering the **device's**
+  local time (via `utc_offset`) rather than the browser's.
 - **`dev` build channel** (`tools/build_board.sh <board>:dev`) — for running a second node beside
   your production one. Same firmware, distinct identity: mDNS becomes **`zignode-dev.local`** so the
   two boards don't race for the same name, and the web panel titles itself from that name. Zigbee
