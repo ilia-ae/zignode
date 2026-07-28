@@ -8,6 +8,7 @@ Copyright (c) 2026 Ilia Arestov
 <img src="docs/assets/banner.png" alt="ZigNode — modular ESP32 Zigbee/Wi-Fi node" width="840">
 
 [![CI](https://img.shields.io/github/actions/workflow/status/ilia-ae/zignode/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/ilia-ae/zignode/actions/workflows/ci.yml)
+[![ESP Component Registry](https://components.espressif.com/components/ilia-ae/zignode/badge.svg)](https://components.espressif.com/components/ilia-ae/zignode)
 [![firmware](https://img.shields.io/badge/firmware-2.0.0-6e56cf?style=flat-square)](components/zignode/CHANGELOG.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.4.4-E7352C?style=flat-square&logo=espressif&logoColor=white)](https://docs.espressif.com/projects/esp-idf/en/v5.4.4/)
 [![license](https://img.shields.io/badge/license-MIT-yellow?style=flat-square&logo=opensourceinitiative&logoColor=white)](LICENSE)
