@@ -28,7 +28,9 @@ M5NanoH2 and bare XIAO-C6 behave exactly as before.
   Wi-Fi (IP, mDNS, ping, window, antenna), System (uptime, heap, temperature, CPU, events) and Clock
   (date, source, sync age, drift, UTC offset) — each with an 8×8 icon and page-indicator pips. It
   cycles on its own every `ZIGNODE_OLED_PAGE_SECONDS` (default 5); any state change jumps back to
-  Home and restarts the dwell, so what just happened is what you see. The single button is left
+  the Pump page and restarts the dwell, so what just happened is what you see. **While the pump is
+  running the carousel stops entirely** and the Pump page is pinned — a glance mid-run must land on
+  the live timer and the moving bar, never on "heap free" while water is going somewhere. The single button is left
   alone deliberately — it is the pump/automation/factory-reset control, and paging is not worth
   putting a safety control behind a UI gesture.
 - **Live clock with milliseconds**, pinned to the bottom row of every OLED page and shown in the web

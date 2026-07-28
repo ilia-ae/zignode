@@ -330,6 +330,7 @@ static const zn_page_t PAGES_TBL[] = {
     { IC_CLOCK, "Clock",   page_clock  },
 };
 #define NPAGES ((int)(sizeof(PAGES_TBL) / sizeof(PAGES_TBL[0])))
+#define PAGE_PUMP 0             /* index of the pump page — it is pinned while the pump runs */
 
 static int s_page;          /* current page                                     */
 static int s_dwell_ticks;   /* 100 ms ticks spent on it                         */
@@ -384,19 +385,28 @@ static void tick(void *arg)
     static int sub;
     if (!s_dev) return;
 
-    if (++s_dwell_ticks >= CONFIG_ZIGNODE_OLED_PAGE_SECONDS * 10) {
+    /* While the pump is running the pump page IS the page: pin to it and stop the carousel, so a
+     * glance during a run always lands on the live timer and the moving bar — never on "heap free"
+     * while water is going somewhere. The dwell is held at zero so the rotation resumes cleanly
+     * from a full interval once the pump stops. */
+    const bool pumping = zn_pump_is_on();
+    if (pumping) {
+        if (s_page != PAGE_PUMP) { s_page = PAGE_PUMP; sub = 0; render(); }
+        s_dwell_ticks = 0;
+    } else if (++s_dwell_ticks >= CONFIG_ZIGNODE_OLED_PAGE_SECONDS * 10) {
         s_dwell_ticks = 0;
         s_page = (s_page + 1) % NPAGES;
         sub = 0;
         render();
         return;
     }
+
     if (++sub >= 10) { sub = 0; render(); return; }
 
     render_clock();
     /* Animate the pump bar between full repaints: one extra 128-byte page (~3 ms) rather than the
      * whole framebuffer (~25 ms), so a moving bar costs almost nothing on a bus the RTC shares. */
-    if (PAGES_TBL[s_page].draw == page_pump && zn_pump_is_on()) {
+    if (pumping && s_page == PAGE_PUMP) {
         const unsigned el = zn_pump_elapsed_s(), left = zn_pump_remaining_s(), tot = el + left;
         bar(4, tot ? (int)(el * 100u / tot) : 0, ++s_phase);
         flush_page(4);
