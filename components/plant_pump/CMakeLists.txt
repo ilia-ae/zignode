@@ -42,6 +42,11 @@ idf_component_register(
         "src/web_ui.c"
         "src/time_source.c"
         "src/sys_health.c"
+        "src/i2c_bus.c"
+        "src/oled.c"
+        "src/beeper.c"
+        "src/rtc.c"
+        "src/sd.c"
     # include/ is the component's PUBLIC API surface — deliberately just plant_pump.h for
     # now (an app needs nothing else to run the firmware; growing a public API later is
     # easy, shrinking one is a breaking change). Everything else is component-private.
@@ -60,6 +65,9 @@ idf_component_register(
     PRIV_REQUIRES esp_timer nvs_flash app_update esp_adc esp_driver_rmt
                   esp_wifi esp_netif esp_event esp_coex esp_http_server mbedtls esp_driver_tsens
                   ieee802154   # esp_ieee802154_get_recent_rssi()/_lqi() for the Zigbee link panel
+                  # Expansion-Base peripheral drivers (core IDF; unreferenced ones link nothing, so
+                  # they cost the other boards nothing): OLED+RTC I2C, buzzer LEDC, microSD SPI+FATFS.
+                  esp_driver_i2c esp_driver_ledc esp_driver_spi esp_driver_sdspi sdmmc fatfs vfs
                   ${PP_MDNS_REQ}
 )
 

@@ -31,6 +31,7 @@ typedef enum {
     PP_TIME_NONE   = 0,   /* no clock — time-of-day rules refuse to run */
     PP_TIME_ZIGBEE = 1,
     PP_TIME_SNTP   = 2,
+    PP_TIME_RTC    = 3,   /* battery-backed PCF8563 — fallback that seeds the clock at cold boot */
 } pp_time_src_t;
 
 /* Sets the timezone from CONFIG_PLANT_PUMP_TZ and arms both providers. Safe to call on a board
@@ -54,6 +55,16 @@ uint32_t      pp_time_age_s(void);        /* seconds since the last successful s
 /* Called by the Zigbee layer when the coordinator answers a Time-cluster read.
  * `zb_utc` is the ZCL Time attribute: seconds since 2000-01-01T00:00:00Z. */
 void pp_time_from_zigbee(uint32_t zb_utc);
+
+/* Seed the clock from the hardware RTC at boot (Unix seconds). Lowest precedence: it only takes
+ * when nothing else has set the clock, and a later SNTP/Zigbee sync overrides it. Implausible
+ * values are ignored. */
+void pp_time_from_rtc(uint32_t unix_s);
+
+/* Persist a good wall-clock time (Unix seconds) to the battery-backed RTC. Weak no-op unless the
+ * RTC module is built; time_source calls it whenever it adopts an SNTP or Zigbee time, so the
+ * coin cell stays accurate for the next cold boot. */
+void pp_rtc_write(uint32_t unix_s);
 
 /* Ask the coordinator for the time. Called after joining and on a slow timer; a no-op until
  * the stack is up. Implemented in zigbee_device.c, declared here so the time module owns the

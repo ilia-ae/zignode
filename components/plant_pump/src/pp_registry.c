@@ -16,6 +16,7 @@
 #include "pp_module.h"
 #include "pp_notify.h"
 #include "pp_internal.h"
+#include "board_pins.h"        /* BOARD_HAS_* capability macros for the peripheral gates */
 #include "esp_log.h"
 
 static const char *TAG = "pp_reg";
@@ -32,6 +33,18 @@ extern const pp_module_t pp_mod_watering_engine;
 extern const pp_module_t pp_mod_button;
 #if CONFIG_PLANT_PUMP_ENABLE_IR
 extern const pp_module_t pp_mod_ir;
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_RTC && defined(BOARD_HAS_RTC)
+extern const pp_module_t pp_mod_rtc;
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_OLED && defined(BOARD_HAS_OLED)
+extern const pp_module_t pp_mod_oled;
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_BEEPER && defined(BOARD_HAS_BUZZER)
+extern const pp_module_t pp_mod_beeper;
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_SD && defined(BOARD_HAS_SD)
+extern const pp_module_t pp_mod_sd;
 #endif
 extern const pp_module_t pp_mod_zigbee;
 extern const pp_module_t pp_mod_time;
@@ -58,6 +71,18 @@ static const pp_module_t *const s_modules[] = {
     &pp_mod_button,
 #if CONFIG_PLANT_PUMP_ENABLE_IR
     &pp_mod_ir,
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_RTC && defined(BOARD_HAS_RTC)
+    &pp_mod_rtc,                /* seed the wall clock from the coin cell before OLED/SD use it */
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_OLED && defined(BOARD_HAS_OLED)
+    &pp_mod_oled,
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_BEEPER && defined(BOARD_HAS_BUZZER)
+    &pp_mod_beeper,
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_SD && defined(BOARD_HAS_SD)
+    &pp_mod_sd,
 #endif
     /* ---- RADIO band (.start, MUST be last) ---- */
     &pp_mod_zigbee,

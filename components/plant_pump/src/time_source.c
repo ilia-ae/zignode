@@ -35,7 +35,7 @@ static const char *TAG = "time";
 static volatile pp_time_src_t s_src;
 static volatile int64_t       s_synced_at_us;
 static esp_timer_handle_t     s_poll;
-static volatile uint32_t      s_syncs[3];        /* indexed by pp_time_src_t */
+static volatile uint32_t      s_syncs[4];        /* indexed by pp_time_src_t */
 static volatile int32_t       s_last_offset_s;
 
 static void adopt(time_t unix_s, pp_time_src_t src)
@@ -46,14 +46,17 @@ static void adopt(time_t unix_s, pp_time_src_t src)
         ESP_LOGW(TAG, "ignoring implausible time %lld from source %d", (long long)unix_s, (int)src);
         return;
     }
+    /* The RTC is the fallback of last resort: it seeds a cold boot, but never overrides a clock
+     * we already have from the network. */
+    if (src == PP_TIME_RTC && s_src != PP_TIME_NONE) return;
     if (src == PP_TIME_ZIGBEE && s_src == PP_TIME_SNTP && pp_time_age_s() < SNTP_PREFERRED_S) {
         return;                                   /* SNTP is fresh; leave it alone */
     }
 
     /* Record how far off we were BEFORE adopting: that difference is the only measurement we
-     * have of whether the two sources agree, and of how badly the clock drifts between syncs. */
+     * have of whether the sources agree, and of how badly the clock drifts between syncs. */
     if (s_src != PP_TIME_NONE) s_last_offset_s = (int32_t)(unix_s - time(NULL));
-    if (src <= PP_TIME_SNTP) s_syncs[src]++;
+    if (src < 4) s_syncs[src]++;
 
     struct timeval tv = { .tv_sec = unix_s, .tv_usec = 0 };
     settimeofday(&tv, NULL);
@@ -64,7 +67,12 @@ static void adopt(time_t unix_s, pp_time_src_t src)
     struct tm tm_local;
     localtime_r(&unix_s, &tm_local);
     strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_local);
-    ESP_LOGW(TAG, "clock set from %s: %s (local)", src == PP_TIME_SNTP ? "SNTP" : "Zigbee", buf);
+    static const char *const SRC[] = { "none", "Zigbee", "SNTP", "RTC" };
+    ESP_LOGW(TAG, "clock set from %s: %s (local)", SRC[src < 4 ? (int)src : 0], buf);
+
+    /* Push a network-quality time down to the battery-backed RTC so the next cold boot starts
+     * close to correct. Not for an RTC-sourced adopt (that came FROM the RTC). */
+    if (src == PP_TIME_SNTP || src == PP_TIME_ZIGBEE) pp_rtc_write((uint32_t)unix_s);
 }
 
 static volatile bool s_zb_reply_seen;   /* the coordinator has answered a Time read at least once */
@@ -76,6 +84,14 @@ void pp_time_from_zigbee(uint32_t zb_utc)
     s_zb_reply_seen = true;
     adopt((time_t)zb_utc + ZB_EPOCH_OFFSET, PP_TIME_ZIGBEE);
 }
+
+void pp_time_from_rtc(uint32_t unix_s)
+{
+    adopt((time_t)unix_s, PP_TIME_RTC);
+}
+
+/* Weak default: no RTC in this build. rtc.c provides the strong version when built. */
+__attribute__((weak)) void pp_rtc_write(uint32_t unix_s) { (void)unix_s; }
 
 #if CONFIG_PLANT_PUMP_ENABLE_WIFI
 static void on_sntp(struct timeval *tv)
