@@ -174,6 +174,16 @@ static esp_err_t h_status(httpd_req_t *req)
     gettimeofday(&tvnow, NULL);
     uint64_t epoch_ms = (uint64_t)tvnow.tv_sec * 1000ULL + (uint64_t)(tvnow.tv_usec / 1000);
 
+    /* The NEGOTIATED PHY, not the AP's advertised capability. wifi_ap_record_t's phy_11ax bit only
+     * says the access point can do 802.11ax; it does not say this link is running it. This call is
+     * the one that answers "are we actually on Wi-Fi 6" — HE20 means yes. */
+    static const char *PHYN[] = {"LR", "11b", "11g", "11a", "HT20", "HT40", "HE20", "VHT20"};
+    wifi_phy_mode_t negphy = 0;
+    const bool have_negphy = assoc && (esp_wifi_sta_get_negotiated_phymode(&negphy) == ESP_OK);
+    const char *phy_str = have_negphy && (int)negphy < (int)(sizeof(PHYN) / sizeof(PHYN[0]))
+                          ? PHYN[(int)negphy]
+                          : (assoc ? (ap.phy_11ax ? "11ax?" : ap.phy_11n ? "11n" : "11g") : "-");
+
     char buf[2688];
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"app_sha\":\"%s\",\"idf_ver\":\"%s\",\"epoch_ms\":%llu,"
@@ -230,7 +240,7 @@ static esp_err_t h_status(httpd_req_t *req)
         (int)zn_wifi_state(), assoc ? (const char *)ap.ssid : "", assoc ? ap.rssi : 0,
         assoc ? ap.primary : 0,
         ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5],
-        assoc ? (ap.phy_11ax ? "11ax" : ap.phy_11n ? "11n" : ap.phy_11g ? "11g" : "11b") : "-",
+        phy_str,
         (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
         (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF),
         IP2STR(&ipi.gw), IP2STR(&ipi.netmask), CONFIG_ZIGNODE_MDNS_HOST,
