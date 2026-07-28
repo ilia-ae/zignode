@@ -4,7 +4,7 @@ All notable changes to the `zignode` component are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] — unreleased
+## [2.0.0] — 2026-07-28
 
 Modular architecture: a shared core plus peripheral modules compiled in per-board, and **board
 selection decoupled from the chip target**. Adds the Seeed XIAO ESP32-C6 Expansion Base. The
