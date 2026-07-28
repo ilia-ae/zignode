@@ -1,0 +1,6 @@
+# Build channel: RELEASE — size-optimised, quiet, self-protecting. The shipping image.
+# Layered on: sdkconfig.defaults (base) + boards/<board>.defaults. See docs/BOARDS.md.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

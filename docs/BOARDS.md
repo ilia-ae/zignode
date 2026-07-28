@@ -22,6 +22,33 @@ reason.
 To develop against a board in your main `build/` instead, select it in `menuconfig`
 (*Plant Pump → Target board*) or drop the profile line into your `sdkconfig.defaults`.
 
+## Config layering + build channels
+
+The build config is **layered**, applied in order (later wins):
+
+1. **`sdkconfig.defaults`** — the base for *every* build (flash size, partition table, Zigbee
+   role/API, watchdogs, rollback). This is the canonical "what and how" of a build.
+2. **`sdkconfig.defaults.<target>`** — IDF auto-applies this (e.g. `.esp32c6` = Wi-Fi + End Device).
+3. **`boards/<board>.defaults`** — the board choice + its module toggles.
+4. **`variants/<channel>.defaults`** — an optional build channel.
+
+Channels live in `variants/`:
+
+| Channel | Optimisation | Logging | Rollback | For |
+|---|---|---|---|---|
+| `release` | size, asserts silent | INFO | on | the shipping image |
+| `beta` | size | INFO (runtime-raisable to DEBUG) + run-time stats | on | field testers |
+| `debug` | debug | DEBUG | **off** (image stays put to inspect) | the bench |
+
+```sh
+tools/build_board.sh xiao_c6_exp:release     # board + channel
+tools/build_board.sh all:beta                # every board, beta channel
+tools/build_board.sh xiao_c6                 # no channel = your menuconfig/base settings
+```
+
+Each `<board>[:<channel>]` builds into its own `build.<board>[.<channel>]/`, so channels never
+clobber each other or your working tree.
+
 ## Capability matrix
 
 | Board | Chip | modelId | OTA type | Wi-Fi/web | moisture ADC | IR | OLED | buzzer | RTC | SD |
