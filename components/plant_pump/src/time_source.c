@@ -67,8 +67,13 @@ static void adopt(time_t unix_s, pp_time_src_t src)
     ESP_LOGW(TAG, "clock set from %s: %s (local)", src == PP_TIME_SNTP ? "SNTP" : "Zigbee", buf);
 }
 
+static volatile bool s_zb_reply_seen;   /* the coordinator has answered a Time read at least once */
+
 void pp_time_from_zigbee(uint32_t zb_utc)
 {
+    /* Record the reply BEFORE adopt(): on the C6 adopt() drops the value while SNTP is fresh, but
+     * the fact that the coordinator answered at all is what the fast-probe below waits for. */
+    s_zb_reply_seen = true;
     adopt((time_t)zb_utc + ZB_EPOCH_OFFSET, PP_TIME_ZIGBEE);
 }
 
@@ -80,11 +85,31 @@ static void on_sntp(struct timeval *tv)
 #endif
 
 /* Re-ask periodically: SNTP keeps itself honest, but the Zigbee path is a poll, and a device
- * that syncs once at boot drifts for as long as it stays up. */
+ * that syncs once at boot drifts for as long as it stays up.
+ *
+ * Self-re-arming, not periodic, so the cadence can adapt: a single Time read at boot is not
+ * enough, because Wi-Fi/Zigbee coexistence frequently drops the coordinator's reply (which is
+ * why the panel could sit on "coordinator: never" for an hour). Probe every ~15 s until the
+ * coordinator answers once — or a cap is hit so a truly deaf link does not poll forever — then
+ * settle to the configured interval. */
+#define TIME_FAST_PROBE_US   (15ULL * 1000000ULL)
+#define TIME_FAST_PROBE_MAX  20            /* ~5 min of fast probing, then back off regardless */
+
 static void poll_cb(void *arg)
 {
     (void)arg;
+    static uint32_t fast_tries;
     pp_time_request_zigbee();
+
+    uint64_t slow_us = (uint64_t)CONFIG_PLANT_PUMP_TIME_POLL_MIN * 60ULL * 1000000ULL;
+    uint64_t next_us;
+    if (s_zb_reply_seen || fast_tries >= TIME_FAST_PROBE_MAX) {
+        next_us = slow_us;
+    } else {
+        fast_tries++;
+        next_us = TIME_FAST_PROBE_US;
+    }
+    esp_timer_start_once(s_poll, next_us);
 }
 
 esp_err_t pp_time_init(void)
@@ -118,11 +143,11 @@ esp_err_t pp_time_init(void)
 
     const esp_timer_create_args_t a = { .callback = poll_cb, .name = "time_poll" };
     ESP_RETURN_ON_ERROR(esp_timer_create(&a, &s_poll), TAG, "poll timer");
-    ESP_RETURN_ON_ERROR(esp_timer_start_periodic(s_poll,
-                        (uint64_t)CONFIG_PLANT_PUMP_TIME_POLL_MIN * 60ULL * 1000000ULL),
-                        TAG, "poll start");
+    /* First probe soon after boot (not a full interval later); poll_cb re-arms itself and does
+     * the fast/slow adaptation from there. */
+    ESP_RETURN_ON_ERROR(esp_timer_start_once(s_poll, 8ULL * 1000000ULL), TAG, "poll start");
 
-    ESP_LOGI(TAG, "TZ=%s, asking the coordinator every %d min",
+    ESP_LOGI(TAG, "TZ=%s, probing the coordinator until it answers, then every %d min",
              CONFIG_PLANT_PUMP_TZ, CONFIG_PLANT_PUMP_TIME_POLL_MIN);
     return ESP_OK;
 }

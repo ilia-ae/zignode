@@ -102,10 +102,12 @@ menu "Plant Pump"
     config PLANT_PUMP_TIME_POLL_MIN
         int "Ask the Zigbee coordinator for the time every N minutes"
         range 5 1440
-        default 60
+        default 10
         help
             SNTP keeps itself honest, but the Zigbee path is a poll: a device that syncs once
             at boot drifts for as long as it stays up. On the ESP32-H2 this is the ONLY clock.
+            This also doubles as the "coordinator still sees us" heartbeat on the panel, so it
+            is kept short; at boot the device probes faster until the coordinator answers once.
 
     config PLANT_PUMP_POWER_MW
         int "Rated power of the pump, in milliwatts (0 = unknown)"
