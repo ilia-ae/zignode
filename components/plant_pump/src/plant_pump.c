@@ -32,6 +32,7 @@
 #include "time_source.h"
 #include "sys_health.h"
 #include "pp_notify.h"
+#include "pp_module.h"
 #include "watering_program.h"
 #include "watering_engine.h"
 
@@ -52,61 +53,11 @@ static plant_pump_config_t s_cfg;
             ESP_LOGE(TAG, "%s init failed: %s (continuing)", what, esp_err_to_name(_e)); \
     } while (0)
 
-/* ---- callbacks wired between modules ---- */
-
-/* Pump state changed (manual, zigbee, scheduler or a max-runtime cutoff). Reflect it
- * on the RGB LED and push it up to Home Assistant over Zigbee. */
-static void on_pump_state(bool on, uint8_t flags)
-{
-    if (flags & (PUMP_FLAG_DRYRUN_BLOCK | PUMP_FLAG_SENSOR_FAULT)) {
-        pp_status_led_set(LED_STATE_DRYRUN);
-    } else if (on) {
-        pp_status_led_set(LED_STATE_PUMPING);
-    } else {
-        pp_status_led_set(pp_we_is_enabled() ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
-    }
-    pp_event_log_add(on ? EVT_PUMP_ON : EVT_PUMP_OFF, flags);
-    pp_zigbee_report_pump(on, flags);   /* no-op until the stack is up */
-}
-
-/* Scheduler entered/left an auto-watering pulse (LED hint only; the pump callback
- * already handles the actual on/off reporting). */
-static void on_sched_state(bool watering)
-{
-    pp_event_log_add(watering ? EVT_AUTO_START : EVT_AUTO_STOP, 0);
-    if (!pp_pump_is_on()) {
-        pp_status_led_set(watering ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
-    }
-}
-
-/* ---- internal notification seam (pp_notify.h) ----
- * Keeps scheduler.c / button.c transport-agnostic. Each wrapper forwards to exactly the
- * call it replaced, so behaviour is unchanged; a second transport (web UI) hooks in here. */
-
-void pp_notify_moisture(int percent)
-{
-    pp_zigbee_report_moisture(percent);
-}
-
-void pp_notify_auto(bool enabled)
-{
-    pp_zigbee_report_auto(enabled);
-
-    /* Also repaint the LED. Every path that flips the automation master switch — the button's
-     * double-press, an EP11 write from Home Assistant, the engine itself — comes through here,
-     * and until this was added only the *pump* callback ever refreshed the LED. Switching
-     * automation off therefore left the "waiting to water" blip running until the pump next
-     * changed state, which reads as "the device is doing something" when it is idle.
-     * Never overrides a live run: PUMPING wins while the pump is on. */
-    if (!pp_pump_is_on()) {
-        pp_status_led_set(enabled ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
-    }
-}
-
-void pp_request_factory_reset(void)
-{
-    pp_zigbee_factory_reset();   /* leaves the network, erases zb storage, reboots */
-}
+/* ---- inter-module wiring ----
+ * The pump/engine state callbacks and the pp_notify_* seam are no longer fanned out by hand here.
+ * They feed pp_broadcast() (pp_registry.c), and each consumer — status_led, event_log, zigbee,
+ * and future oled/beeper — reacts in its own on_event. plant_pump.c only arms the bridges (below),
+ * once every core module has initialised, so no broadcast fires into a half-built device. */
 
 /* ---- public API ---- */
 
@@ -177,7 +128,7 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
      *    only ever run through pp_pump_run_for(), so every safety gate still applies. */
 #if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
     TRY(pp_we_init(), "watering_engine");
-    pp_we_register_state_cb(on_sched_state);
+    pp_we_register_state_cb(pp_sched_bridge);
     pp_we_set_enabled(pp_settings()->auto_enabled && pp_wp_automation_enabled());
 #endif
 
@@ -189,8 +140,9 @@ esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
     TRY(pp_ir_blaster_init(), "ir");
 #endif
 
-    /* 8. Wire the pump state callback (LED + Zigbee reporting). */
-    pp_pump_register_state_cb(on_pump_state);
+    /* 8. Arm the bridges LAST — pump/engine transitions now fan out via pp_broadcast() to every
+     *    module's on_event. Done after all core modules exist so none sees an event mid-init. */
+    pp_pump_register_state_cb(pp_pump_bridge);
 
     return ESP_OK;
 }

@@ -21,6 +21,7 @@
 #include "status_led.h"
 #include "ir_blaster.h"
 #include "event_log.h"
+#include "pp_module.h"
 
 #include <string.h>
 #include <inttypes.h>
@@ -1351,3 +1352,20 @@ void pp_zigbee_factory_reset(void)
     pp_status_led_set(LED_STATE_CONFIG);
     esp_zb_factory_reset();   /* leaves network, erases zb_storage, and reboots */
 }
+
+/* ---- module descriptor: Zigbee is the upstream reporter for broadcast events ----
+ * .start is left explicit in plant_pump.c for now (the radio band moves into the registry in a
+ * later stage). Every report_* call is a no-op until the stack is up, which is exactly what we
+ * want because a broadcast can fire before plant_pump_start(). */
+static void zb_on_event(const pp_event_t *ev)
+{
+    switch (ev->type) {
+    case PP_EV_PUMP:          pp_zigbee_report_pump(ev->pump.on, ev->pump.flags); break;
+    case PP_EV_MOISTURE:      pp_zigbee_report_moisture(ev->moisture.percent);    break;
+    case PP_EV_AUTO:          pp_zigbee_report_auto(ev->automation.enabled);      break;
+    case PP_EV_FACTORY_RESET: pp_zigbee_factory_reset();                          break;
+    default: break;
+    }
+}
+
+const pp_module_t pp_mod_zigbee = { .name = "zigbee", .on_event = zb_on_event };

@@ -17,6 +17,9 @@
 #include "status_led.h"
 #include "board.h"
 #include "pp_internal.h"
+#include "pp_module.h"
+#include "pump_control.h"       /* PUMP_FLAG_*, pp_pump_is_on() — for the event subscriber */
+#include "watering_engine.h"    /* pp_we_is_enabled() */
 
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -292,3 +295,42 @@ void pp_status_led_blue_flash(void)
 }
 
 #endif /* BOARD_STATUS_LED_SIMPLE */
+
+/* ---- module descriptor + event subscriber (common to both LED backends) ----
+ * Absorbs the LED logic that used to live in plant_pump.c's on_pump_state / on_sched_state and
+ * the LED half of pp_notify_auto: a live run (PUMPING) always wins, a dry-run/sensor-fault shows
+ * the fault colour, and otherwise the LED tracks whether automation is armed. */
+static esp_err_t led_init(void)
+{
+    esp_err_t e = pp_status_led_init();
+    pp_status_led_set(LED_STATE_BOOT);
+    return e;
+}
+
+static void led_on_event(const pp_event_t *ev)
+{
+    switch (ev->type) {
+    case PP_EV_PUMP:
+        if (ev->pump.flags & (PUMP_FLAG_DRYRUN_BLOCK | PUMP_FLAG_SENSOR_FAULT))
+            pp_status_led_set(LED_STATE_DRYRUN);
+        else if (ev->pump.on)
+            pp_status_led_set(LED_STATE_PUMPING);
+        else
+            pp_status_led_set(pp_we_is_enabled() ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
+        break;
+    case PP_EV_SCHED:
+        if (!pp_pump_is_on())
+            pp_status_led_set(ev->sched.watering ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
+        break;
+    case PP_EV_AUTO:
+        /* Never overrides a live run: PUMPING wins while the pump is on. */
+        if (!pp_pump_is_on())
+            pp_status_led_set(ev->automation.enabled ? LED_STATE_AUTO_WAIT : LED_STATE_JOINED_IDLE);
+        break;
+    default: break;
+    }
+}
+
+const pp_module_t pp_mod_status_led = {
+    .name = "status_led", .init = led_init, .on_event = led_on_event,
+};

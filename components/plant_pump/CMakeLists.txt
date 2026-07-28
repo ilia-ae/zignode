@@ -25,6 +25,7 @@ endif()
 idf_component_register(
     SRCS
         "src/plant_pump.c"
+        "src/pp_registry.c"
         "src/watering_program.c"
         "src/watering_engine.c"
         "src/board.c"

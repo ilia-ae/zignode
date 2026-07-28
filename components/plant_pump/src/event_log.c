@@ -205,3 +205,19 @@ bool      pp_event_log_get(uint16_t index, event_rec_t *o){ (void)index; (void)o
 void      pp_event_log_dump(void)                         { }
 
 #endif /* CONFIG_PLANT_PUMP_ENABLE_EVENTLOG */
+
+/* ---- module descriptor (common to the real log and the no-op stub) ----
+ * pp_event_log_add() is a no-op when the log is disabled, so this on_event is safe either way. */
+#include "pp_module.h"
+
+static void evtlog_on_event(const pp_event_t *ev)
+{
+    if (ev->type == PP_EV_PUMP)
+        pp_event_log_add(ev->pump.on ? EVT_PUMP_ON : EVT_PUMP_OFF, ev->pump.flags);
+    else if (ev->type == PP_EV_SCHED)
+        pp_event_log_add(ev->sched.watering ? EVT_AUTO_START : EVT_AUTO_STOP, 0);
+}
+
+const pp_module_t pp_mod_event_log = {
+    .name = "event_log", .init = pp_event_log_init, .on_event = evtlog_on_event,
+};
