@@ -90,3 +90,23 @@ esp_err_t pp_ota_guard_start(void)
 esp_err_t pp_ota_guard_start(void) { return ESP_OK; }
 
 #endif
+
+/* ---- module descriptor (v2 registry): carries the mark_app_valid gate + confirm-on-arm-failure
+ *      fallback that used to live in plant_pump_start. ---- */
+#include "pp_module.h"
+#include "pp_internal.h"
+#include "esp_ota_ops.h"
+#include "esp_log.h"
+static esp_err_t ota_guard_mod_start(void)
+{
+    const plant_pump_config_t *c = pp_app_cfg();
+    if (!c->mark_app_valid) return ESP_OK;
+    esp_err_t e = pp_ota_guard_start();
+    if (e != ESP_OK) {
+        ESP_LOGE("ota_guard", "gate failed to arm (%s) — confirming the image directly",
+                 esp_err_to_name(e));
+        esp_ota_mark_app_valid_cancel_rollback();
+    }
+    return e;
+}
+const pp_module_t pp_mod_ota_guard = { .name = "ota_guard", .start = ota_guard_mod_start };

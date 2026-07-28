@@ -12,6 +12,12 @@
 #pragma once
 
 #include "sdkconfig.h"
+#include "plant_pump.h"
+
+/* The application's boot config (identity, OTA fields, mark_app_valid), owned by plant_pump.c.
+ * The radio-phase modules (zigbee, ota_guard) read it in their .start instead of having it
+ * threaded through the registry. Valid after plant_pump_init(). */
+const plant_pump_config_t *pp_app_cfg(void);
 
 #if !defined(CONFIG_PLANT_PUMP_KCONFIG_PRESENT)
 #  error "plant_pump: the component Kconfig is not visible. Every CONFIG_PLANT_PUMP_* would " \

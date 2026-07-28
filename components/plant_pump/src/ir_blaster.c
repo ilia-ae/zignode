@@ -355,3 +355,9 @@ esp_err_t pp_ir_send_raw(const uint16_t *durations, size_t count)
 }
 
 #endif /* CONFIG_PLANT_PUMP_ENABLE_IR */
+
+/* ---- module descriptor (v2 registry) ---- */
+#if CONFIG_PLANT_PUMP_ENABLE_IR
+#include "pp_module.h"
+const pp_module_t pp_mod_ir = { .name = "ir", .init = pp_ir_blaster_init };
+#endif

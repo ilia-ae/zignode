@@ -60,3 +60,7 @@ void pp_health_heap(uint32_t *total, uint32_t *free_b, uint32_t *min_free, uint3
     if (min_free) *min_free = (uint32_t)info.minimum_free_bytes;
     if (largest)  *largest  = (uint32_t)info.largest_free_block;
 }
+
+/* ---- module descriptor (v2 registry) ---- */
+#include "pp_module.h"
+const pp_module_t pp_mod_health = { .name = "health", .start = pp_health_init };

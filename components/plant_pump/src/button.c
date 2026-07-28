@@ -186,3 +186,7 @@ esp_err_t pp_button_init(void)
              pp_board()->button, BUTTON_LONGPRESS_MS / 1000);
     return ESP_OK;
 }
+
+/* ---- module descriptor (v2 registry) ---- */
+#include "pp_module.h"
+const pp_module_t pp_mod_button = { .name = "button", .init = pp_button_init };

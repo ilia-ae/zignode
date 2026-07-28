@@ -66,131 +66,61 @@ const char *plant_pump_version(void)
     return PLANT_PUMP_VERSION_STR;
 }
 
+/* The radio-phase modules (zigbee, ota_guard) read the boot config from here in their .start,
+ * rather than having it threaded through the registry. */
+const plant_pump_config_t *pp_app_cfg(void) { return &s_cfg; }
+
 esp_err_t plant_pump_init(const plant_pump_config_t *cfg)
 {
     s_cfg = cfg ? *cfg : (plant_pump_config_t)PLANT_PUMP_CONFIG_DEFAULT();
 
-    /* 1. SAFETY FIRST — park both actuators OFF before anything else. */
+    /* 1. SAFETY FIRST — park both actuators OFF before anything else. The ONE fatal init:
+     *    the registry loop below never runs until the pump is known-safe. */
     esp_err_t err = pp_pump_control_init();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "pump_control init failed: %s — refusing to continue",
-                 esp_err_to_name(err));
-        return err;                       /* the ONE fatal error */
+        ESP_LOGE(TAG, "pump_control init failed: %s — refusing to continue", esp_err_to_name(err));
+        return err;
     }
 
-    /* 1b. Board bring-up: on the XIAO C6 this powers the RF switch + selects the
-     *     antenna (mandatory before the radio); no-op on the M5NanoH2. */
+    /* 1b. Board bring-up: on the XIAO C6 this powers the RF switch + selects the antenna
+     *     (mandatory before the radio); no-op on the M5NanoH2. */
     TRY(pp_board_early_init(), "board");
 
-    /* 2. Persistent settings. */
-    if (s_cfg.init_nvs) {
-        pp_nvs_store_init();
-    }
+    /* 2. Persistent settings + rule model, then push the settings into the safety core. */
+    if (s_cfg.init_nvs) pp_nvs_store_init();
     pp_pump_settings_load(pp_settings());
     ESP_LOGI(TAG, "settings: mode=%s max_runtime=%us auto=%d moisture=%d",
              pp_settings()->mode == PUMP_MODE_RELAY ? "relay" :
                  pp_settings()->mode == PUMP_MODE_TRANSISTOR ? "transistor" : "both",
              (unsigned)pp_settings()->max_runtime_s, pp_settings()->auto_enabled,
              pp_settings()->moisture_enabled);
-
-    /* 2a. Watering program (the rule engine's data model). On first boot after the
-     *     upgrade this migrates the legacy interval settings into rule 0 and leaves it
-     *     DISABLED — a fresh or migrated device waters nothing until programmed. */
     TRY(pp_wp_init(pp_settings()), "watering_program");
-
-    /* 2b. Persistent event log — records this boot + reset cause and dumps the stored
-     *     history to the console (readable over Zigbee via cluster 0xFC00 attrs 0x000B..). */
-    pp_event_log_init();
-
-    /* 3. Push settings into the control core. */
     pp_pump_set_mode(pp_settings()->mode);
     pp_pump_set_max_runtime_s(pp_settings()->max_runtime_s);
     pp_pump_set_min_off_time_s(pp_settings()->min_off_time_s);
 
-    /* 4. Status LED (shows boot / joining while the rest comes up). */
-    TRY(pp_status_led_init(), "status_led");
-    pp_status_led_set(LED_STATE_BOOT);
+    /* 3. CORE-band modules, in registry order (event_log, status_led, moisture, watering_engine,
+     *    button, ir). Each carries its own settings glue; see pp_registry.c. */
+    pp_registry_init_all();
 
-    /* 5. Soil-moisture sensor on the Grove pin the active mode doesn't drive. */
-#if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
-    if (pp_settings()->moisture_enabled) {
-        pp_moisture_set_calibration(pp_settings()->moist_raw_air, pp_settings()->moist_raw_water);
-        pp_moisture_set_enabled(true);
-        TRY(pp_moisture_init(), "moisture");
-        pp_moisture_on_mode_change(pp_settings()->mode);
-    } else {
-        pp_moisture_set_enabled(false);
-    }
-#endif
-
-    /* 6. Watering engine: evaluates the programmable rules (and does the periodic
-     *    moisture read + report + dry-run gating the old scheduler did). The pump can
-     *    only ever run through pp_pump_run_for(), so every safety gate still applies. */
-#if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
-    TRY(pp_we_init(), "watering_engine");
-    pp_we_register_state_cb(pp_sched_bridge);
-    pp_we_set_enabled(pp_settings()->auto_enabled && pp_wp_automation_enabled());
-#endif
-
-    /* 7. Physical button. */
-    TRY(pp_button_init(), "button");
-
-    /* 7b. IR transmitter (optional; on-board IR LED, GPIO3). */
-#if CONFIG_PLANT_PUMP_ENABLE_IR
-    TRY(pp_ir_blaster_init(), "ir");
-#endif
-
-    /* 8. Arm the bridges LAST — pump/engine transitions now fan out via pp_broadcast() to every
-     *    module's on_event. Done after all core modules exist so none sees an event mid-init. */
+    /* 4. Arm the bridges LAST — pump/engine transitions now fan out via pp_broadcast() to every
+     *    module's on_event. After every core module exists, so none sees an event mid-init. */
     pp_pump_register_state_cb(pp_pump_bridge);
-
+#if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
+    pp_we_register_state_cb(pp_sched_bridge);
+#endif
     return ESP_OK;
 }
 
 esp_err_t plant_pump_start(void)
 {
-    /* 9. Bring up the radio LAST. */
+    /* 5. RADIO band LAST, in registry order (zigbee, time, health, wifi, ota_guard): Zigbee
+     *    first so Wi-Fi coexistence is negotiated around an established stack, and the OTA health
+     *    gate (which reads pp_app_cfg() itself) after. */
     pp_status_led_set(LED_STATE_JOINING);
-    const pp_zb_identity_t id = {
-        .manufacturer     = s_cfg.manufacturer,
-        .model            = s_cfg.model,
-        .sw_build_id      = s_cfg.sw_build_id,
-        .ota_manufacturer = s_cfg.ota_manufacturer,
-        .ota_image_type   = s_cfg.ota_image_type,
-        .ota_file_version = s_cfg.ota_file_version,
-        .channel_mask     = s_cfg.zb_channel_mask,
-    };
-    TRY(pp_zigbee_device_start(&id), "zigbee");
-
-    /* 9b. Wall clock. Both providers are armed here: SNTP needs Wi-Fi (started below) and the
-     *     Zigbee poll needs the stack (started above), so this sits between them. */
-    TRY(pp_time_init(), "time");
-    TRY(pp_health_init(), "health");
-
-    /* 10. Wi-Fi, if this board has any, AFTER Zigbee — the two share one radio, so the
-     * Zigbee stack gets to establish itself first and coexistence is negotiated around it.
-     * This does not switch the radio on: it stays down until a maintenance window is opened
-     * (or immediately, if the build asked for always-on). */
-    TRY(pp_wifi_init(), "wifi");
-
-    /* Hand the new-image decision to the health gate rather than confirming here. Reaching
-     * the end of init proves almost nothing — a bad image reaches it too — so the gate waits
-     * for the pump to be parked, Zigbee to have joined, and some uptime, with a fallback for
-     * a coordinator that is simply switched off. No-op unless this image is pending verify. */
-    if (s_cfg.mark_app_valid) {
-        esp_err_t gerr = pp_ota_guard_start();
-        if (gerr != ESP_OK) {
-            /* The gate could not arm, so nothing would ever confirm the image and the next
-             * reboot would revert it. Confirm now: a working image we cannot supervise beats
-             * a rollback loop. */
-            ESP_LOGE(TAG, "ota guard failed to arm (%s) — confirming the image directly",
-                     esp_err_to_name(gerr));
-            esp_ota_mark_app_valid_cancel_rollback();
-        }
-    }
-
-    ESP_LOGI(TAG, "M5NanoH2 plant pump ready");
-    return ESP_OK;
+    esp_err_t err = pp_registry_start_all();
+    ESP_LOGI(TAG, "plant pump ready");
+    return err;
 }
 
 esp_err_t plant_pump_run(const plant_pump_config_t *cfg)

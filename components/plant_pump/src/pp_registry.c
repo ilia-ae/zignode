@@ -23,16 +23,48 @@ static const char *TAG = "pp_reg";
 /* Every module file exports one of these. */
 extern const pp_module_t pp_mod_event_log;
 extern const pp_module_t pp_mod_status_led;
+#if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
+extern const pp_module_t pp_mod_moisture;
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
+extern const pp_module_t pp_mod_watering_engine;
+#endif
+extern const pp_module_t pp_mod_button;
+#if CONFIG_PLANT_PUMP_ENABLE_IR
+extern const pp_module_t pp_mod_ir;
+#endif
 extern const pp_module_t pp_mod_zigbee;
+extern const pp_module_t pp_mod_time;
+extern const pp_module_t pp_mod_health;
+extern const pp_module_t pp_mod_wifi;
+extern const pp_module_t pp_mod_ota_guard;
 
 /* ============================================================================================
- * THE registry. Order is load-bearing (docs/DESIGN.md §2). For now it carries the broadcast
- * subscribers; init/start still run explicitly in plant_pump.c and move here next stage.
+ * THE registry. Order is load-bearing (docs/DESIGN.md §2): the CORE band runs in
+ * plant_pump_init() AFTER the pump is parked OFF; the RADIO band runs in plant_pump_start() and
+ * MUST stay last. .init modules run in pp_registry_init_all(); .start modules in _start_all().
+ * Adding a peripheral = new file + descriptor + one #if-guarded line here + a Kconfig gate.
  * ==========================================================================================*/
 static const pp_module_t *const s_modules[] = {
-    &pp_mod_event_log,     /* record the transition first        */
-    &pp_mod_status_led,    /* then reflect it on the LED          */
-    &pp_mod_zigbee,        /* then report it upstream (no-op pre-stack) */
+    /* ---- CORE band (pre-radio, .init) ---- */
+    &pp_mod_event_log,          /* record this boot first                    */
+    &pp_mod_status_led,         /* board-capability-selected LED backend     */
+#if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
+    &pp_mod_moisture,
+#endif
+#if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
+    &pp_mod_watering_engine,
+#endif
+    &pp_mod_button,
+#if CONFIG_PLANT_PUMP_ENABLE_IR
+    &pp_mod_ir,
+#endif
+    /* ---- RADIO band (.start, MUST be last) ---- */
+    &pp_mod_zigbee,
+    &pp_mod_time,
+    &pp_mod_health,
+    &pp_mod_wifi,
+    &pp_mod_ota_guard,
 };
 #define N_MODULES (sizeof s_modules / sizeof s_modules[0])
 

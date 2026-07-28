@@ -205,3 +205,7 @@ uint32_t pp_time_age_s(void)
     if (!s_synced_at_us) return UINT32_MAX;
     return (uint32_t)((esp_timer_get_time() - s_synced_at_us) / 1000000);
 }
+
+/* ---- module descriptor (v2 registry): radio-phase (needs the stack/Wi-Fi up). ---- */
+#include "pp_module.h"
+const pp_module_t pp_mod_time = { .name = "time", .start = pp_time_init };

@@ -1368,4 +1368,19 @@ static void zb_on_event(const pp_event_t *ev)
     }
 }
 
-const pp_module_t pp_mod_zigbee = { .name = "zigbee", .on_event = zb_on_event };
+static esp_err_t zb_start(void)
+{
+    const plant_pump_config_t *c = pp_app_cfg();
+    const pp_zb_identity_t id = {
+        .manufacturer     = c->manufacturer,
+        .model            = c->model,
+        .sw_build_id      = c->sw_build_id,
+        .ota_manufacturer = c->ota_manufacturer,
+        .ota_image_type   = c->ota_image_type,
+        .ota_file_version = c->ota_file_version,
+        .channel_mask     = c->zb_channel_mask,
+    };
+    return pp_zigbee_device_start(&id);
+}
+
+const pp_module_t pp_mod_zigbee = { .name = "zigbee", .start = zb_start, .on_event = zb_on_event };

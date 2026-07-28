@@ -280,3 +280,23 @@ bool      pp_moisture_ok(void)                                   { return false;
 uint16_t  pp_moisture_last_raw(void)                             { return 0; }
 
 #endif /* CONFIG_PLANT_PUMP_ENABLE_MOISTURE */
+
+/* ---- module descriptor (v2 registry): carries the calibration/enable glue that used to sit
+ *      inline in plant_pump_init. No-ops on a build without the moisture ADC (stubs above). ---- */
+#if CONFIG_PLANT_PUMP_ENABLE_MOISTURE
+#include "pp_module.h"
+#include "nvs_store.h"
+static esp_err_t moisture_mod_init(void)
+{
+    if (pp_settings()->moisture_enabled) {
+        pp_moisture_set_calibration(pp_settings()->moist_raw_air, pp_settings()->moist_raw_water);
+        pp_moisture_set_enabled(true);
+        esp_err_t e = pp_moisture_init();
+        pp_moisture_on_mode_change(pp_settings()->mode);
+        return e;
+    }
+    pp_moisture_set_enabled(false);
+    return ESP_OK;
+}
+const pp_module_t pp_mod_moisture = { .name = "moisture", .init = moisture_mod_init };
+#endif

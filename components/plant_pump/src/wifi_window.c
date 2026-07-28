@@ -438,3 +438,7 @@ void pp_wifi_ping_stats(uint32_t *rtt_ms, uint32_t *sent, uint32_t *lost,
 }
 
 #endif
+
+/* ---- module descriptor (v2 registry): pp_wifi_init is a no-op stub on a board without Wi-Fi. ---- */
+#include "pp_module.h"
+const pp_module_t pp_mod_wifi = { .name = "wifi", .start = pp_wifi_init };

@@ -634,3 +634,18 @@ pp_we_veto_t  pp_we_last_veto(void)  { return s_veto; }
 uint16_t      pp_we_today_run_s(void){ return s_st.day_run_s; }
 uint8_t       pp_we_today_runs(void) { return (uint8_t)s_st.day_runs; }
 void pp_we_register_state_cb(pp_we_state_cb_t cb) { s_cb = cb; }
+
+/* ---- module descriptor (v2 registry). The state cb is armed by plant_pump.c AFTER the whole
+ *      registry has initialised (pp_we_set_enabled does not fire it synchronously). ---- */
+#if CONFIG_PLANT_PUMP_ENABLE_SCHEDULER
+#include "pp_module.h"
+#include "nvs_store.h"
+#include "watering_program.h"
+static esp_err_t we_mod_init(void)
+{
+    esp_err_t e = pp_we_init();
+    pp_we_set_enabled(pp_settings()->auto_enabled && pp_wp_automation_enabled());
+    return e;
+}
+const pp_module_t pp_mod_watering_engine = { .name = "watering_engine", .init = we_mod_init };
+#endif
