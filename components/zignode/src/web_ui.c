@@ -190,7 +190,7 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
         "\"moisture\":%d,\"moisture_age\":%u,\"moisture_src\":%d,"
         "\"pump_elapsed\":%u,\"pump_left\":%u,"
-        "\"today_s\":%u,\"runs\":%u,\"serial\":%lu,\"flags\":%u,"
+        "\"today_s\":%u,\"today_all_s\":%lu,\"runs\":%u,\"serial\":%lu,\"flags\":%u,"
         "\"total_run_s\":%lu,\"energy_wh\":%lu,\"uptime\":%lu,"
         "\"heap\":%lu,\"heap_min\":%lu,\"heap_total\":%lu,\"heap_largest\":%lu,"
         "\"cpu_pct\":%u,\"temp_dc\":%d,\"have_temp\":%d,"
@@ -215,7 +215,7 @@ static esp_err_t h_status(httpd_req_t *req)
         zn_pump_is_on() ? 1 : 0, zn_we_is_enabled() ? 1 : 0,
         (int)zn_we_state(), (int)zn_we_last_veto(), moist, (unsigned)age, (int)src,
         (unsigned)zn_pump_elapsed_s(), (unsigned)zn_pump_remaining_s(),
-        (unsigned)zn_we_today_run_s(), (unsigned)zn_we_today_runs(),
+        (unsigned)zn_we_today_run_s(), (unsigned long)zn_pump_today_all_s(), (unsigned)zn_we_today_runs(),
         (unsigned long)zn_wp_serial(), (unsigned)zn_pump_status_flags(),
         (unsigned long)run_s,
         (unsigned long)(((uint64_t)run_s * CONFIG_ZIGNODE_POWER_MW) / 3600000ULL),

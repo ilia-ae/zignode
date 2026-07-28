@@ -225,7 +225,10 @@ static void page_pump(void)
         text_big((W - big_w("OFF")) / 2, 1, "OFF");
         kv(3, "auto", "%s", zn_we_is_enabled() ? "ON" : "off");
         bar(4, m < 0 ? 0 : m, 0);                            /* idle: the bar shows soil, static */
-        kv(5, "today", "%us/%u", (unsigned)zn_we_today_run_s(), (unsigned)zn_we_today_runs());
+        /* "today" = EVERY source. The engine's counter is automation-only (it backs the daily
+         * budget), so showing it here read as 0 after a manual button dose — which looks broken. */
+        kv(5, "today", "%lus %ua", (unsigned long)zn_pump_today_all_s(),
+           (unsigned)zn_we_today_runs());
     }
 
     if (m < 0) kv(6, "soil", "--");

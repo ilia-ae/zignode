@@ -44,6 +44,7 @@ static pump_state_cb_t s_cb        = NULL;
 static pump_src_t  s_src           = PUMP_SRC_NONE;  /* who owns the current run */
 static uint32_t    s_run_seq       = 0;              /* ++ on every OFF->ON      */
 static uint32_t    s_total_run_s   = 0;              /* lifetime, persisted      */
+static uint32_t    s_day_all_s     = 0;              /* today, ALL sources, RAM  */
 
 #define LOCK()   xSemaphoreTakeRecursive(s_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGiveRecursive(s_lock)
@@ -156,6 +157,13 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
             const uint32_t ran = (uint32_t)((now - s_on_since_us) / 1000000LL);
             if (ran > 0 && ran < 86400u) {           /* ignore a nonsense clock */
                 s_total_run_s += ran;
+                /* Pump-seconds today from EVERY source, manual included. Kept separate from the
+                 * engine's day_run_s, which counts automation only because it backs the daily
+                 * safety budget — a few manual doses must not eat the allowance that scheduled
+                 * watering depends on. This one exists purely so "today" on the display means
+                 * what a human reads it to mean; it is RAM-only and resets with the engine's day
+                 * window (zn_pump_reset_day_total). */
+                s_day_all_s += ran;
                 nvs_handle_t h;
                 if (nvs_open("plantpump", NVS_READWRITE, &h) == ESP_OK) {
                     nvs_set_u32(h, "run_total", s_total_run_s);
@@ -356,6 +364,17 @@ uint32_t zn_pump_total_run_s(void)
 {
     LOCK(); uint32_t v = s_total_run_s; UNLOCK();
     return v;
+}
+
+uint32_t zn_pump_today_all_s(void)
+{
+    LOCK(); uint32_t v = s_day_all_s; UNLOCK();
+    return v;
+}
+
+void zn_pump_reset_day_total(void)
+{
+    LOCK(); s_day_all_s = 0; UNLOCK();
 }
 
 uint8_t zn_pump_status_flags(void)

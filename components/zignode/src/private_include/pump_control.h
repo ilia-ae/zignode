@@ -87,6 +87,17 @@ uint16_t zn_pump_remaining_s(void);
  * there is no current sensor on the board, so anything else would be invention. */
 uint32_t zn_pump_total_run_s(void);
 
+/* Pump-seconds today from EVERY source — manual button, Home Assistant, and automation alike.
+ * Deliberately NOT the same number as zn_we_today_run_s(), which counts automation only because
+ * it backs the daily safety budget: manual doses must not consume the allowance that scheduled
+ * watering depends on. Use THIS one wherever a human reads "today", and the engine's one only
+ * when showing budget consumption. RAM-only; reset by zn_pump_reset_day_total(). */
+uint32_t zn_pump_today_all_s(void);
+
+/* Called by the watering engine when its daily window rolls, so there is exactly one authority
+ * on when "today" ends rather than two clocks that can drift apart. */
+void zn_pump_reset_day_total(void);
+
 /* Current status-flag bitmask. */
 uint8_t  zn_pump_status_flags(void);
 

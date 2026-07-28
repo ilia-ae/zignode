@@ -31,9 +31,11 @@ jobs:
         if: env.HAS_REGISTRY_TOKEN == 'true'
         uses: espressif/upload-components-ci-action@v2
         with:
-          name: zignode
+          # v2 deprecated `name` and `directories` and REFUSES both together
+          # ("Cannot use both 'name' and 'directories' legacy inputs simultaneously").
+          # The replacement is one `components` string of `name:relative/path` pairs.
+          components: "zignode:components/zignode"
           namespace: ilia-ae
-          directories: components/zignode
           api_token: ${{ secrets.IDF_COMPONENT_API_TOKEN }}
 
   release:

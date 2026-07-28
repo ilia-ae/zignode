@@ -150,6 +150,7 @@ static void st_roll_day_if_due(void)
     s_st.window_start_s = n;
     s_st.day_run_s = 0;
     s_st.day_runs  = 0;
+    zn_pump_reset_day_total();       /* keep the display's "today" on the same window as the budget */
     memset(s_st.rule_day_s, 0, sizeof(s_st.rule_day_s));
     s_st_dirty = true;
 }
