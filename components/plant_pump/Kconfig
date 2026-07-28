@@ -7,9 +7,32 @@ menu "Plant Pump"
         bool
         default y
 
+    # ---- Board selection, decoupled from chip target ----
+    # One chip can host more than one board (a bare XIAO C6 vs a XIAO C6 on the Expansion Base),
+    # so the board is chosen HERE, not by CONFIG_IDF_TARGET_*. Defaults track the target so a
+    # plain `idf.py set-target` still picks the obvious board with zero extra config. board_pins.h,
+    # the capability macros, the Zigbee modelId and the OTA image type all key off this.
+    choice PLANT_PUMP_BOARD
+        prompt "Target board"
+        default PLANT_PUMP_BOARD_M5NANOH2 if IDF_TARGET_ESP32H2
+        default PLANT_PUMP_BOARD_XIAO_C6  if IDF_TARGET_ESP32C6
+
+        config PLANT_PUMP_BOARD_M5NANOH2
+            bool "M5Stack NanoH2 (ESP32-H2)"
+            depends on IDF_TARGET_ESP32H2
+        config PLANT_PUMP_BOARD_XIAO_C6
+            bool "Seeed XIAO ESP32-C6 (bare)"
+            depends on IDF_TARGET_ESP32C6
+        config PLANT_PUMP_BOARD_XIAO_C6_EXP
+            bool "Seeed XIAO ESP32-C6 + Expansion Base (OLED/RTC/buzzer/SD)"
+            depends on IDF_TARGET_ESP32C6
+        config PLANT_PUMP_BOARD_CUSTOM
+            bool "Custom board (app provides board_pins_custom.h + a weak pp_board())"
+    endchoice
+
     config PLANT_PUMP_ENABLE_MOISTURE
         bool "Enable soil-moisture sensor (ADC on the free Grove pin)"
-        default y if IDF_TARGET_ESP32H2
+        default y if PLANT_PUMP_BOARD_M5NANOH2
         default n
         help
             Reads a capacitive/resistive soil sensor on the Grove pin that the
@@ -227,8 +250,9 @@ menu "Plant Pump"
     config PLANT_PUMP_OTA_IMAGE_TYPE
         hex "OTA image type (MUST differ per board)"
         depends on PLANT_PUMP_ENABLE_OTA
-        default 0x1011 if IDF_TARGET_ESP32H2
-        default 0x1012 if IDF_TARGET_ESP32C6
+        default 0x1011 if PLANT_PUMP_BOARD_M5NANOH2
+        default 0x1012 if PLANT_PUMP_BOARD_XIAO_C6
+        default 0x1013 if PLANT_PUMP_BOARD_XIAO_C6_EXP
         default 0x10FF
         help
             Together with the manufacturer code this is how a coordinator decides which image
@@ -288,7 +312,7 @@ menu "Plant Pump"
 
     config PLANT_PUMP_ENABLE_IR
         bool "Enable IR (infrared) NEC transmitter"
-        default y if IDF_TARGET_ESP32H2
+        default y if PLANT_PUMP_BOARD_M5NANOH2
         default n
         help
             Drives an on-board IR LED via RMT to transmit NEC remote codes, triggered by
@@ -299,6 +323,51 @@ menu "Plant Pump"
             radio. Hence the default is OFF on anything but the M5NanoH2. This default used
             to live in the application's sdkconfig.defaults.esp32c6, where a downstream user
             of this component would have missed it.
+
+    # ---- Expansion-Board peripheral modules. Each only does anything on a board that has the
+    # hardware (BOARD_HAS_* in board_pins.h); the registry gates on (this Kconfig) && (capability).
+    config PLANT_PUMP_ENABLE_OLED
+        bool "Enable OLED status display (SSD1306 128x64, I2C)"
+        default y if PLANT_PUMP_BOARD_XIAO_C6_EXP
+        default n
+        help
+            A small status screen: pump state, soil moisture, Zigbee/Wi-Fi, the mDNS name and
+            alerts. Needs a board with an I2C OLED (Seeed XIAO Expansion Base).
+
+    config PLANT_PUMP_ENABLE_BEEPER
+        bool "Enable buzzer (audible cues)"
+        default y if PLANT_PUMP_BOARD_XIAO_C6_EXP
+        default n
+        help
+            Short non-blocking tones for pump start/stop, faults, join and button confirmations.
+
+    config PLANT_PUMP_ENABLE_RTC
+        bool "Enable hardware RTC (PCF8563) as a time source"
+        default y if PLANT_PUMP_BOARD_XIAO_C6_EXP
+        default n
+        help
+            A battery-backed clock read at boot (before the network) and kept in step by SNTP /
+            Zigbee. Keeps time-of-day schedules alive across a reboot or power cut with no network
+            — the only board clock that survives when both SNTP and the coordinator are gone.
+
+    config PLANT_PUMP_ENABLE_SD
+        bool "Enable microSD logging (SPI + FATFS)"
+        default n
+        help
+            Mirrors the event log / telemetry to a microSD card. OFF by default: on the Expansion
+            Base the SD SPI pins (D8/D9/D10) OVERLAP the pump pins (D9/D10), so enabling it means
+            relocating the pump with the two overrides below. See docs/BOARDS.md.
+
+    config PLANT_PUMP_PIN_TRANSISTOR_GPIO
+        int "Override transistor-path GPIO (-1 = use the board default)"
+        default -1
+        help
+            Relocates the active-HIGH pump pin off the board's default, e.g. to free D9 for the SD
+            card. -1 keeps the board descriptor's pin.
+
+    config PLANT_PUMP_PIN_RELAY_GPIO
+        int "Override relay-path GPIO (-1 = use the board default)"
+        default -1
 
     config PLANT_PUMP_ENABLE_EVENTLOG
         bool "Enable the persistent event log (flash ring)"

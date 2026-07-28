@@ -24,8 +24,12 @@ static const char *TAG = "board";
 static const pp_board_t s_board = {
     .name             = BOARD_NAME,
 
-    .pump_transistor  = PUMP_TRANSISTOR_PIN,
-    .pump_relay       = PUMP_RELAY_PIN,
+    /* Pump pins normally come from the board map; the two Kconfig overrides (default -1) relocate
+     * them, e.g. to free D9/D10 for the SD card on the Expansion Base. See docs/BOARDS.md. */
+    .pump_transistor  = (CONFIG_PLANT_PUMP_PIN_TRANSISTOR_GPIO >= 0)
+                            ? (gpio_num_t)CONFIG_PLANT_PUMP_PIN_TRANSISTOR_GPIO : PUMP_TRANSISTOR_PIN,
+    .pump_relay       = (CONFIG_PLANT_PUMP_PIN_RELAY_GPIO >= 0)
+                            ? (gpio_num_t)CONFIG_PLANT_PUMP_PIN_RELAY_GPIO : PUMP_RELAY_PIN,
     .button           = PIN_BUTTON,
 
 #if defined(BOARD_HAS_WS2812)
@@ -67,6 +71,30 @@ static const pp_board_t s_board = {
 #else
     .rf_switch_pwr    = GPIO_NUM_NC,
     .rf_ant_sel       = GPIO_NUM_NC,
+#endif
+
+#if defined(BOARD_HAS_I2C)
+    .i2c_sda          = PIN_I2C_SDA,
+    .i2c_scl          = PIN_I2C_SCL,
+#else
+    .i2c_sda          = GPIO_NUM_NC,
+    .i2c_scl          = GPIO_NUM_NC,
+#endif
+#if defined(BOARD_HAS_BUZZER)
+    .buzzer           = PIN_BUZZER,
+#else
+    .buzzer           = GPIO_NUM_NC,
+#endif
+#if defined(BOARD_HAS_SD)
+    .sd_sck           = PIN_SD_SCK,
+    .sd_miso          = PIN_SD_MISO,
+    .sd_mosi          = PIN_SD_MOSI,
+    .sd_cs            = PIN_SD_CS,
+#else
+    .sd_sck           = GPIO_NUM_NC,
+    .sd_miso          = GPIO_NUM_NC,
+    .sd_mosi          = GPIO_NUM_NC,
+    .sd_cs            = GPIO_NUM_NC,
 #endif
 };
 

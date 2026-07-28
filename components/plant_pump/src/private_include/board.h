@@ -69,6 +69,17 @@ typedef struct {
      * ~30 dB and makes Zigbee unjoinable. GPIO_NUM_NC on boards without one. ---- */
     gpio_num_t    rf_switch_pwr;       /* drive LOW to power the switch                     */
     gpio_num_t    rf_ant_sel;          /* LOW = on-board ceramic, HIGH = u.FL               */
+
+    /* ---- Expansion-Base peripherals (Seeed XIAO Expansion Base). GPIO_NUM_NC when absent; a
+     * module checks BOARD_HAS_* (or the field) before touching hardware. I2C is shared by the
+     * OLED and the RTC. SD MISO/MOSI may overlap the pump pins — see board_pins.h. ---- */
+    gpio_num_t    i2c_sda;             /* shared I2C bus, else NC                            */
+    gpio_num_t    i2c_scl;
+    gpio_num_t    buzzer;              /* passive buzzer (LEDC), else NC                    */
+    gpio_num_t    sd_sck;              /* microSD over SPI, else NC                          */
+    gpio_num_t    sd_miso;
+    gpio_num_t    sd_mosi;
+    gpio_num_t    sd_cs;
 } pp_board_t;
 
 /* The active board. WEAK — define your own to add a board without touching this component. */

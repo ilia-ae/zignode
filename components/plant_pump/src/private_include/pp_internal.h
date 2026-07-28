@@ -25,14 +25,14 @@ const plant_pump_config_t *pp_app_cfg(void);
          "components/plant_pump/Kconfig is part of the build."
 #endif
 
-/* Supported targets. board_pins.h only has a pin map for these two boards; on any other
- * target it would silently fall through to the M5NanoH2 branch and drive whatever GPIOs
- * happen to exist there — i.e. the wrong pins on someone's pump. The manifest's `targets:`
- * field does NOT catch this when the component is consumed via `override_path` (verified),
- * so enforce it here where it always holds. */
-#if !defined(CONFIG_IDF_TARGET_ESP32H2) && !defined(CONFIG_IDF_TARGET_ESP32C6)
-#  error "plant_pump supports esp32h2 (M5Stack NanoH2) and esp32c6 (Seeed XIAO ESP32-C6) only. " \
-         "Porting to another board means adding its pin map — see board_pins.h."
+/* A board MUST be selected. board_pins.h only has a pin map per board choice; without one it
+ * would have no PIN_* at all (now a hard #error there) rather than silently driving the wrong
+ * GPIOs on someone's pump. Board selection is decoupled from the chip target (one chip can host
+ * more than one board), so enforce the BOARD symbol here — the manifest's `targets:` field does
+ * NOT catch this when the component is consumed via `override_path` (verified). */
+#if !defined(CONFIG_PLANT_PUMP_BOARD_M5NANOH2) && !defined(CONFIG_PLANT_PUMP_BOARD_XIAO_C6) && \
+    !defined(CONFIG_PLANT_PUMP_BOARD_XIAO_C6_EXP) && !defined(CONFIG_PLANT_PUMP_BOARD_CUSTOM)
+#  error "plant_pump: select a board via CONFIG_PLANT_PUMP_BOARD_* (menuconfig) — see board_pins.h."
 #endif
 
 /* The Zigbee stack is a hard dependency of this component today. Catch a missing/incomplete

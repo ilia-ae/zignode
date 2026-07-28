@@ -75,10 +75,12 @@ static void zcl_str(char *dst, size_t cap, const char *s, const char *builtin)
 /* Basic-cluster identity — MUST match the Z2M converter's zigbeeModel/vendor.
  * modelId is per-board so Z2M can tell the M5NanoH2 and the XIAO-C6 variants apart. */
 #define ZB_MANUF_NAME  "\x07" "ilia-ae"              /* len 7  */
-#if CONFIG_IDF_TARGET_ESP32C6
-#define ZB_MODEL_NAME  "\x0C" "PlantPump.C6"          /* len 12 (Seeed XIAO ESP32-C6) */
-#else
-#define ZB_MODEL_NAME  "\x12" "M5NanoH2.PlantPump"    /* len 18 (M5Stack NanoH2)      */
+#if   defined(CONFIG_PLANT_PUMP_BOARD_XIAO_C6_EXP)
+#define ZB_MODEL_NAME  "\x0F" "PlantPump.C6Exp"       /* len 15 (XIAO C6 + Expansion Base) */
+#elif defined(CONFIG_PLANT_PUMP_BOARD_XIAO_C6)
+#define ZB_MODEL_NAME  "\x0C" "PlantPump.C6"          /* len 12 (Seeed XIAO ESP32-C6)      */
+#else /* M5NanoH2 (or CUSTOM) */
+#define ZB_MODEL_NAME  "\x12" "M5NanoH2.PlantPump"    /* len 18 (M5Stack NanoH2)           */
 #endif
 /* swBuildId (Basic 0x4000) = Home Assistant / Z2M "Firmware version". ZCL char string:
  * first byte is the length. Bump this on each release. */
