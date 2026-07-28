@@ -1,8 +1,24 @@
-# M5NanoH2 Plant Pump — Design & Firmware Contract
+# Plant Pump — Design & Firmware Contract
 
-This document is the single source of truth for the firmware. Every module is
-implemented against the headers described here. If code and this document
-disagree, this document wins until it is updated.
+This document is the design contract for the firmware. As of **v2.0.0** it is a **modular core**
+that runs on more than one board — M5Stack NanoH2 (ESP32-H2), Seeed XIAO ESP32-C6, and the XIAO
+C6 on the Seeed Expansion Base (OLED / buzzer / RTC / microSD). Two companion docs own the parts
+that changed most in v2: **[docs/MODULES.md](MODULES.md)** (the module registry + how a peripheral
+plugs in) and **[docs/BOARDS.md](BOARDS.md)** (board selection, the capability matrix, build
+channels). This file covers the hardware contract, the safety invariants, and the Zigbee model.
+If code and this document disagree, the code wins — please file an issue.
+
+## 0. Architecture (v2)
+
+The core is fixed; peripherals are **modules** compiled in per-board. Each module exports one
+`pp_module_t` (`src/private_include/pp_module.h`) and lives in an explicit, ordered, `#if`-guarded
+array in `src/pp_registry.c`. `plant_pump.c` no longer names modules by hand — it runs the array in
+two bands: a **CORE band** in `plant_pump_init()` (after the pump is parked OFF) and a **RADIO
+band** in `plant_pump_start()` (last). One in-process event (`pp_broadcast()`, `pp_event.h`) reaches
+every module's `on_event`, so "pump on" drives the LED, the log, the Zigbee report, the OLED and
+the buzzer with no orchestration code. Board selection is a Kconfig `choice` (`PLANT_PUMP_BOARD`),
+decoupled from the chip target, so two boards can share one chip (bare C6 vs C6+Expansion). See
+MODULES.md / BOARDS.md.
 
 ## 1. Hardware (verified against schematic `SCH_M5NanoH2_v0.0.3_2025_08_20`)
 
@@ -79,7 +95,7 @@ sensor if it would collide with a pump pin.
    sensor fault or out-of-range read, when configured fail-safe) blocks starts and
    sets `PUMP_FLAG_DRYRUN_BLOCK`. Sensor fault is treated as "unsafe → do not run".
 
-## 3. Zigbee model (classic `esp_zb_*` API, esp-zigbee-lib 1.6.7)
+## 3. Zigbee model (classic `esp_zb_*` API, esp-zigbee-lib 1.6.x)
 
 Role: **Router (ZCZR)** by default (mains-powered). Native 802.15.4 radio.
 One `esp_zb_ep_list_t`, three endpoints, one `esp_zb_device_register()`.
@@ -165,11 +181,14 @@ the firmware loads that record and refreshes `0x000B evtlog_count`,
 ## 4. Modules (files under `components/plant_pump/src/`)
 
 Everything below is component-private; `include/plant_pump.h` is the whole public API and
-`main/app_main.c` is six lines. Headers live in `src/private_include/`.
+`main/app_main.c` is six lines. Headers live in `src/private_include/`. Each module exports a
+`pp_module_t`; the core drives them through the registry (§0). See MODULES.md to add one.
 
 | File | Responsibility |
 |------|----------------|
-| `plant_pump.c` | Boot-safe init order (pump parked **before** NVS and radio), wires the callbacks, starts subsystems. Was `app_main`. |
+| `plant_pump.c` | Prologue (pump parked **before** NVS/radio via the one fatal `pp_pump_control_init`) + two registry loops; arms the pump/engine bridges last. Was `app_main`. |
+| `pp_registry.c` / `pp_module.h` / `pp_event.h` | THE ordered module array + `pp_registry_init_all/start_all`, the `pp_broadcast()` event fan-out, and the pump/engine→broadcast bridges. |
+| `i2c_bus.c` | One lazily-created shared I2C master (Expansion Base) for the OLED + RTC. |
 | `board.c` / `board_pins.h` | Per-board GPIO/ADC map and early init. On the C6 it drives the RF switch and antenna select — without it 802.15.4 is ~30 dB down. |
 | `app_config.h` | Compile-time first-boot defaults. |
 | `pump_control.c` | `pp_pump_set`, mode, mutual exclusion, max-runtime watchdog, min-off cooldown, dry-run gate, the OTA maintenance lock, status flags. **Every** start goes through here. |
@@ -182,10 +201,14 @@ Everything below is component-private; `include/plant_pump.h` is the whole publi
 | `event_log.c` | Bounded wear-safe persistent event ring in the dedicated `evtlog` partition; serial dump at boot + Zigbee cursor readout (0xFC00 attrs 0x000B–0x000E). |
 | `zigbee_device.c` | Stack init, endpoints/clusters, the 0xFC00 surface including the staged rule editor, reporting, OTA client + pump interlock. |
 | `ota_guard.c` | Decides whether a freshly installed image keeps running: confirms only once the pump is parked and Zigbee has joined, with a fallback for an offline coordinator. |
-| `time_source.c` | The wall clock, from SNTP (C6, Wi-Fi) or the Zigbee coordinator's Time cluster (both boards). SNTP wins while fresh; with no source at all, time-of-day rules refuse rather than approximate an hour from uptime. |
-| `wifi_window.c` | Wi-Fi as a self-closing maintenance window, or permanently on when configured — see docs/ZIGBEE.md §0 for what that costs Zigbee. |
-| `web_ui.c` / `web_page.h` | The device's own control panel over HTTP: status, pump, the rule editor, the event log, radio diagnostics and firmware upload. |
-| `ir_blaster.c` | NEC transmit over RMT (H2 only; on the C6 that GPIO is the RF switch). |
+| `time_source.c` | The wall clock, from SNTP (C6, Wi-Fi), the Zigbee coordinator's Time cluster (both boards), or the **PCF8563 RTC** (Expansion Base). Precedence SNTP > Zigbee > RTC; probes the coordinator until it answers; with no source, time-of-day rules refuse rather than approximate. |
+| `wifi_window.c` | Wi-Fi as a self-closing maintenance window, or permanently on when configured (mDNS `plantpump.local`) — see docs/ZIGBEE.md §0 for what that costs Zigbee. |
+| `web_ui.c` / `src/web/index.html` | The device's own control panel over HTTP: status, pump + live timer, the rule editor, the event log, Zigbee/Wi-Fi/coexistence diagnostics, firmware upload. HTML is gzipped + embedded at build time. |
+| `ir_blaster.c` | NEC transmit over RMT (M5NanoH2 only; on the C6 that GPIO is the RF switch). |
+| `oled.c` | SSD1306 128×64 status screen (Expansion Base): in-tree driver + 5×7 font, repainted on events + a 1 s timer. |
+| `beeper.c` | Passive buzzer (Expansion Base): non-blocking LEDC tones on pump start/stop/fault. |
+| `rtc.c` | PCF8563 battery-backed clock (Expansion Base): seeds the wall clock at cold boot; a good SNTP/Zigbee time is written back to the coin cell. |
+| `sd.c` | microSD pump/telemetry log (Expansion Base, **default off** — SD SPI pins overlap the pump): RAM-buffered, batched fsync, daily files rolled + pruned. |
 
 ## 5. LED states (WS2812, single pixel)
 
@@ -195,6 +218,8 @@ config=magenta. Blue on-board LED = brief activity flash on each Zigbee command.
 
 ## 6. Build / flash (see docs/BUILD.md)
 
-esp-idf **v5.4.1+** (v5.4.4; ≥5.4.1 required for H2 v1.2/ECO5), target **esp32h2**. `idf.py set-target esp32h2 build`.
-Flash over USB-Serial-JTAG: `idf.py -p <port> flash monitor` (hold button/GPIO9
-while plugging in for download mode if needed). OTA via Zigbee (dual `ota_0/ota_1`).
+esp-idf **v5.4.1+** (v5.4.4; ≥5.4.1 required for H2 v1.2/ECO5). Build a **board** (and optional
+release/beta/debug channel) with `tools/build_board.sh <m5nanoh2|xiao_c6|xiao_c6_exp>[:<channel>]`
+— each into an isolated `build.<board>/` (see docs/BOARDS.md). Flash over USB-Serial-JTAG:
+`idf.py -p <port> flash monitor` (hold the button/boot strap while plugging in for download mode if
+needed). OTA via Zigbee or the C6 web upload (dual `ota_0/ota_1` + health-gated rollback).

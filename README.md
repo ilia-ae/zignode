@@ -3,17 +3,34 @@ SPDX-License-Identifier: MIT
 Copyright (c) 2026 Ilia Arestov
 -->
 
-# M5NanoH2 Plant Pump
+# Plant Pump
 
-**Zigbee-controlled plant watering pump firmware for the M5Stack NanoH2 (ESP32-H2).**
-Drive a DC pump (MOSFET) or a mains pump (opto-relay), auto-water on a moisture-gated
-interval, and control everything from Home Assistant / Zigbee2MQTT — no Wi-Fi, no cloud.
+[![CI](https://github.com/ilia-ae/m5nanoh2-plant-pump/actions/workflows/ci.yml/badge.svg)](https://github.com/ilia-ae/m5nanoh2-plant-pump/actions/workflows/ci.yml)
+[![ESP Component Registry](https://components.espressif.com/components/ilia-ae/plant_pump/badge.svg)](https://components.espressif.com/components/ilia-ae/plant_pump)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+**Zigbee-controlled plant-watering pump firmware — a safety-first modular ESP-IDF component.**
+Drive a DC pump (MOSFET) or a mains pump (opto-relay), auto-water from a programmable rule engine
+(time / moisture / interval), and control it from Home Assistant / Zigbee2MQTT. Since **v2.0.0** it
+is a modular core that runs on multiple boards, with peripherals (Wi-Fi + web panel, OLED, buzzer,
+RTC, microSD) compiled in per board.
 
 Built with ESP-IDF v5.4.1+ (v5.4.4; **≥5.4.1 is required** for the H2 v1.2/ECO5 silicon —
-see docs/BUILD.md) and the classic `esp-zigbee-lib` 1.6.x (`esp_zb_*`) API. The
-firmware is safety-first: the pump is parked OFF before the radios even start, every ON
-is bounded by a hard max-runtime watchdog, and a firmware hang resets the pads back to a
-safe state.
+see docs/BUILD.md) and the classic `esp-zigbee-lib` 1.6.x (`esp_zb_*`) API. Safety-first: the pump
+is parked OFF before the radios start, every ON is bounded by a hard max-runtime watchdog, and a
+firmware hang resets the pads back to a safe state.
+
+## Supported boards
+
+| Board | Chip | Extras | Build |
+|---|---|---|---|
+| **M5Stack NanoH2** | ESP32-H2 | Zigbee-only, moisture ADC, IR | `tools/build_board.sh m5nanoh2` |
+| **Seeed XIAO ESP32-C6** | ESP32-C6 | + Wi-Fi + web panel + mDNS | `tools/build_board.sh xiao_c6` |
+| **XIAO C6 + Expansion Base** | ESP32-C6 | + OLED, buzzer, RTC, microSD log | `tools/build_board.sh xiao_c6_exp` |
+
+Board selection is a Kconfig `choice` (decoupled from the chip), and each board takes an optional
+`:release`/`:beta`/`:debug` channel. See **[docs/BOARDS.md](docs/BOARDS.md)** for the capability
+matrix + pin maps and **[docs/MODULES.md](docs/MODULES.md)** for how a peripheral module plugs in.
 
 ## Hardware
 
