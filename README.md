@@ -3,30 +3,49 @@ SPDX-License-Identifier: MIT
 Copyright (c) 2026 Ilia Arestov
 -->
 
-# ZigNode
+<div align="center">
+
+<img src="docs/assets/banner.svg" alt="ZigNode — modular ESP32 Zigbee/Wi-Fi node" width="840">
 
 [![CI](https://github.com/ilia-ae/zignode/actions/workflows/ci.yml/badge.svg)](https://github.com/ilia-ae/zignode/actions/workflows/ci.yml)
 [![ESP Component Registry](https://components.espressif.com/components/ilia-ae/zignode/badge.svg)](https://components.espressif.com/components/ilia-ae/zignode)
+[![firmware 2.0.0](https://img.shields.io/badge/firmware-2.0.0-6e56cf)](CHANGELOG.md)
+[![ESP-IDF v5.4.4](https://img.shields.io/badge/ESP--IDF-v5.4.4-E7352C?logo=espressif&logoColor=white)](https://docs.espressif.com/projects/esp-idf/en/v5.4.4/)
+[![ESP32 H2 | C6](https://img.shields.io/badge/ESP32-H2%20%7C%20C6-15161A?logo=espressif&logoColor=white)](#supported-boards)
+[![Zigbee 3.0](https://img.shields.io/badge/Zigbee-3.0-EB1C24)](docs/ZIGBEE.md)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-integrated-41BDF5?logo=homeassistant&logoColor=white)](docs/home-assistant)
+[![Zigbee2MQTT](https://img.shields.io/badge/Zigbee2MQTT-converter-FF6D00)](docs/zigbee2mqtt)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
 
-**A modular ESP32 Zigbee/Wi-Fi node — safety-first firmware you extend with modules.**
+<strong>A modular ESP32 Zigbee/Wi-Fi node — safety-first firmware you extend with modules.</strong><br>
 Its flagship module drives a DC pump (MOSFET) or a mains pump (opto-relay) and auto-waters from a
-programmable rule engine (time / moisture / interval), controllable from Home Assistant /
-Zigbee2MQTT. Since **v2.0.0** it is a modular core that runs on multiple boards, with peripherals
-(Wi-Fi + web panel, OLED, buzzer, RTC, microSD) compiled in per board.
+programmable rule engine — controllable from <b>Home Assistant</b> / <b>Zigbee2MQTT</b>.
+The pump is just one module; the core runs on multiple boards, peripherals compiled in per board.
 
-Built with ESP-IDF v5.4.1+ (v5.4.4; **≥5.4.1 is required** for the H2 v1.2/ECO5 silicon —
-see docs/BUILD.md) and the classic `esp-zigbee-lib` 1.6.x (`esp_zb_*`) API. Safety-first: the pump
-is parked OFF before the radios start, every ON is bounded by a hard max-runtime watchdog, and a
-firmware hang resets the pads back to a safe state.
+</div>
+
+---
+
+## ✨ Highlights
+
+|  |  |  |
+|:--|:--|:--|
+| 🧩 **Modular core** | 💧 **Safety-first pump** | 📡 **Native Zigbee 3.0** |
+| Module registry + event bus — add a peripheral in one file, no core edit. | Parked OFF before radios, hard max-runtime watchdog, dry-run gate, min-off cooldown. | Router for Home Assistant & Zigbee2MQTT: pump / auto-water / soil endpoints + `0xFC00` config. |
+| 🛜 **Wi-Fi web panel** | 🖥️ **Expansion peripherals** | 🔄 **OTA + rollback** |
+| C6 only: live panel at `zignode.local` — telemetry + a local update window. | OLED · buzzer · PCF8563 RTC · wear-safe microSD event log (RAM-buffered). | Dual-slot Zigbee / HTTP OTA, health-gated with bootloader rollback. |
+
+> Built with ESP-IDF **v5.4.4** (**≥5.4.1 required** for the ESP32-H2 v1.2/ECO5 silicon — see
+> [docs/BUILD.md](docs/BUILD.md)) and the classic `esp-zigbee-lib` 1.6.x (`esp_zb_*`) API.
 
 ## Supported boards
 
 | Board | Chip | Extras | Build |
-|---|---|---|---|
-| **M5Stack NanoH2** | ESP32-H2 | Zigbee-only, moisture ADC, IR | `tools/build_board.sh m5nanoh2` |
-| **Seeed XIAO ESP32-C6** | ESP32-C6 | + Wi-Fi + web panel + mDNS | `tools/build_board.sh xiao_c6` |
-| **XIAO C6 + Expansion Base** | ESP32-C6 | + OLED, buzzer, RTC, microSD log | `tools/build_board.sh xiao_c6_exp` |
+|:--|:--|:--|:--|
+| <img src="docs/assets/device-icon.png" width="22" valign="middle"> **M5Stack NanoH2** | ESP32-H2 | Zigbee-only, moisture ADC, IR | `tools/build_board.sh m5nanoh2` |
+| <img src="docs/assets/device-icon-c6.png" width="22" valign="middle"> **Seeed XIAO ESP32-C6** | ESP32-C6 | + Wi-Fi + web panel + mDNS | `tools/build_board.sh xiao_c6` |
+| <img src="docs/assets/device-icon-c6.png" width="22" valign="middle"> **XIAO C6 + Expansion Base** | ESP32-C6 | + OLED, buzzer, RTC, microSD log | `tools/build_board.sh xiao_c6_exp` |
 
 Board selection is a Kconfig `choice` (decoupled from the chip), and each board takes an optional
 `:release`/`:beta`/`:debug` channel. See **[docs/BOARDS.md](docs/BOARDS.md)** for the capability
@@ -150,7 +169,7 @@ See **[docs/DESIGN.md](docs/DESIGN.md)** §1–2 for the full wiring and control
 
 ```
 zignode/
-├── CMakeLists.txt              project cmake (project m5nanoh2_zignode)
+├── CMakeLists.txt              project cmake (project zignode)
 ├── partitions.csv             dual-OTA (ota_0/ota_1) + zb_storage/zb_fct + evtlog layout
 ├── sdkconfig.defaults         Zigbee ZCZR defaults, 4 MB flash, OTA rollback ON
 ├── main/

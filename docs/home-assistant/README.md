@@ -82,7 +82,7 @@ converter). Confirm you can toggle `switch.<dev>_pump` from *Developer Tools →
 **Option B — copy the file (self-hosted / private repo):**
 
 1. Copy `zignode_schedule.yaml` into your HA config at
-   `config/blueprints/automation/m5nanoh2_zignode/zignode_schedule.yaml`.
+   `config/blueprints/automation/zignode/zignode_schedule.yaml`.
 2. *Settings → Automations & scenes → Blueprints → ⋮ → Reload blueprints*.
 
 **Then create the automation:**
