@@ -49,8 +49,18 @@ CONFIG_ZIGNODE_TZ="<+05>-5"
 #
 # Read the Safety section of the README before wiring either: external pull-up/pull-down resistors
 # are mandatory, or the pump can twitch on during reset.
+#   Example: a test board with the relay on D0 and no transistor fitted —
+#     CONFIG_ZIGNODE_PUMP_MODE_RELAY=y
+#     CONFIG_ZIGNODE_PIN_RELAY_GPIO=0
+#   (GPIO0 is fine on the C6: its strapping pins are GPIO4/5/8/9/15.)
 CONFIG_ZIGNODE_PIN_TRANSISTOR_GPIO=-1
 CONFIG_ZIGNODE_PIN_RELAY_GPIO=-1
+
+# Which driver is actually wired. "Both" is the safe universal default but occupies both pins,
+# which disables the on-board moisture ADC; a single mode gives that pin back.
+# NOTE: this is only the default for a device with no saved settings — the mode lives in NVS and
+# is changed from Home Assistant, so an already-configured board keeps whatever it has.
+CONFIG_ZIGNODE_PUMP_MODE_BOTH=y
 
 # Rated pump power, used only to estimate energy in the panel (there is no current sensor).
 # 0 leaves the estimate off.
@@ -60,7 +70,18 @@ CONFIG_ZIGNODE_POWER_MW=0
 # Which way up the Expansion Base ends up depends on how it is mounted. Runtime-changeable in the
 # panel; NVS wins over this.
 CONFIG_ZIGNODE_OLED_FLIP=n
+
+# Auto-cycling the pages. OFF by default: with a Scroll unit the wheel does the paging, and a
+# screen that also advances on its own fights whoever is reading it. Turn it on for a board with
+# no input device, or the other pages are unreachable. Runtime-toggleable in the panel.
+CONFIG_ZIGNODE_OLED_AUTO_PAGE=n
 CONFIG_ZIGNODE_OLED_PAGE_SECONDS=5
+
+# M5Stack Unit Scroll (U186): encoder + button + RGB behind an STM32F030 at I2C 0x40. Shares the
+# OLED/RTC bus (SDA, SCL, 3V3, GND), no pins of its own. Turn = page, press = back to Pump, and
+# its LED mirrors the pump. Raise COUNTS_PER_STEP if one click jumps several pages.
+CONFIG_ZIGNODE_ENABLE_SCROLL=n
+CONFIG_ZIGNODE_SCROLL_COUNTS_PER_STEP=4
 
 # ---- Peripherals --------------------------------------------------------------------------------
 # SD logging is OFF by default because its SPI pins overlap the pump pads on the Expansion Base.

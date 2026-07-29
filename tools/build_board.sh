@@ -48,6 +48,21 @@ build_one() {
     fi
     [ -f "$site" ] && defaults="$defaults;$site"
 
+    # SDKCONFIG_DEFAULTS seeds sdkconfig only when it does NOT exist yet; afterwards the generated
+    # file is treated as the user's own and defaults are never re-applied. So an edited layer looks
+    # silently ignored. Regenerate when any layer is newer than the config it produced.
+    if [ -f "$root/$bd/sdkconfig" ]; then
+        for f in sdkconfig.defaults "boards/$board.defaults" \
+                 ${variant:+"variants/$variant.defaults"} ${site:+"$site"}; do
+            [ -f "$f" ] || continue
+            if [ "$f" -nt "$root/$bd/sdkconfig" ]; then
+                echo "--- $f changed -> regenerating $bd/sdkconfig ---"
+                rm -f "$root/$bd/sdkconfig"
+                break
+            fi
+        done
+    fi
+
     echo "=== $board${variant:+ [$variant]} (${TARGET[$board]}) -> $bd ==="
     local args=("$@"); [ ${#args[@]} -eq 0 ] && args=(build)
     # IDF_TARGET is exported as well as passed with -D: idf.py ABORTS when the command line and the

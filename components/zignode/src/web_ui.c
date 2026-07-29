@@ -207,7 +207,7 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"wifi_bssid\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"wifi_phy\":\"%s\","
         "\"ip\":\"%u.%u.%u.%u\",\"gw\":\"" IPSTR "\",\"mask\":\"" IPSTR "\",\"mdns\":\"%s\","
         "\"wifi_up_s\":%lu,\"wifi_connects\":%lu,\"wifi_drops\":%lu,\"window_left\":%u,"
-        "\"antenna_ext\":%d,\"web_autostart\":%d,\"oled\":%d,\"oled_flip\":%d,\"tz\":\"%s\","
+        "\"antenna_ext\":%d,\"web_autostart\":%d,\"oled\":%d,\"oled_flip\":%d,\"oled_auto\":%d,\"tz\":\"%s\","
         "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_min\":%lu,\"ping_max\":%lu,"
         "\"ping_avg\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
         "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\",\"utc_offset\":%ld,"
@@ -248,7 +248,7 @@ static esp_err_t h_status(httpd_req_t *req)
         (unsigned long)upl, (unsigned long)conns, (unsigned long)drops,
         (unsigned)zn_wifi_remaining_min(),
         zn_board_antenna_external() ? 1 : 0, zn_web_autostart() ? 1 : 0,
-        zn_oled_present() ? 1 : 0, zn_oled_flipped() ? 1 : 0,
+        zn_oled_present() ? 1 : 0, zn_oled_flipped() ? 1 : 0, zn_oled_autopage() ? 1 : 0,
         zn_time_tz(),
         ptarget, (unsigned long)prtt, (unsigned long)rmin, (unsigned long)rmax,
         (unsigned long)ravg, (unsigned long)psent, (unsigned long)plost,
@@ -396,6 +396,19 @@ static esp_err_t h_display(httpd_req_t *req)
     if (!auth_ok(req)) return deny(req);
     char body[64];
     if (read_body(req, body, sizeof(body)) < 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+
+    /* Same endpoint carries the carousel toggle: both are "how the display behaves", and one
+     * request keeps the panel from having to know which knob lives where. */
+    const int ap = json_int(body, "autopage", -1);
+    if (ap >= 0) {
+        esp_err_t ae = zn_oled_set_autopage(ap != 0);
+        if (ae != ESP_OK) {
+            httpd_resp_set_status(req, "409 Conflict");
+            return httpd_resp_sendstr(req, "no display on this board");
+        }
+        return httpd_resp_sendstr(req, ap ? "auto-paging on" : "auto-paging off");
+    }
+
     const bool flip = json_int(body, "flip", 0) != 0;
     esp_err_t e = zn_oled_set_flip(flip);
     if (e != ESP_OK) {

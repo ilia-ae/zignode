@@ -27,3 +27,15 @@ esp_err_t zn_oled_set_flip(bool flipped);
 
 /* Current orientation: false = default, true = rotated 180 degrees. */
 bool zn_oled_flipped(void);
+
+/* Step the visible page by `delta` (wraps both ways) and restart the dwell. Meant for an input
+ * device — the Scroll unit — so a deliberate turn is never fought by the carousel moving on. */
+void zn_oled_page_step(int delta);
+
+/* Jump to the Pump page: the one worth looking at when something just happened. */
+void zn_oled_page_home(void);
+
+/* Auto-advance through the pages on a timer. Off by default: once there is a wheel to turn, a
+ * carousel that moves on its own is a nuisance rather than a feature. Persisted in NVS. */
+bool      zn_oled_autopage(void);
+esp_err_t zn_oled_set_autopage(bool on);

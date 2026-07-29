@@ -27,8 +27,9 @@
 #include "event_log.h"
 #include "nvs.h"
 
-#define OLED_NVS_NS       "plantpump"   /* shared app namespace — see nvs_store.c on the name */
-#define OLED_NVS_KEY_FLIP "oled_flip"
+#define OLED_NVS_NS           "plantpump"   /* shared app namespace — see nvs_store.c on the name */
+#define OLED_NVS_KEY_FLIP     "oled_flip"
+#define OLED_NVS_KEY_AUTOPAGE "oled_auto"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include <string.h>
@@ -346,7 +347,8 @@ static const zn_page_t PAGES_TBL[] = {
 #define PAGE_PUMP 0             /* index of the pump page — it is pinned while the pump runs */
 
 static int s_page;          /* current page                                     */
-static int s_dwell_ticks;   /* 100 ms ticks spent on it                         */
+static int s_dwell_ticks;
+static bool s_autopage;     /* carousel; off by default — the Scroll wheel pages instead */
 
 /* Row 7 only. Split out because it runs at 10 Hz for the millisecond readout: rewriting one
  * 128-byte page costs ~3 ms on the 400 kHz bus, versus ~25 ms for the whole framebuffer — the
@@ -391,6 +393,26 @@ static void render(void)
     flush();
 }
 
+/* Input-driven paging (the Scroll unit). Resets the dwell so a deliberate turn is never
+ * immediately overridden by the carousel — nothing is more annoying than a screen that moves on
+ * while you are reading the page you just chose. */
+void zn_oled_page_step(int delta)
+{
+    if (!s_dev || !delta) return;
+    s_page = (s_page + delta) % NPAGES;
+    if (s_page < 0) s_page += NPAGES;      /* C's % keeps the sign; wrap backwards properly */
+    s_dwell_ticks = 0;
+    render();
+}
+
+void zn_oled_page_home(void)
+{
+    if (!s_dev) return;
+    s_page = PAGE_PUMP;
+    s_dwell_ticks = 0;
+    render();
+}
+
 /* 100 ms heartbeat: clock every tick, full repaint every second, page turn on dwell. */
 static void tick(void *arg)
 {
@@ -406,6 +428,8 @@ static void tick(void *arg)
     if (pumping) {
         if (s_page != PAGE_PUMP) { s_page = PAGE_PUMP; sub = 0; render(); }
         s_dwell_ticks = 0;
+    } else if (!s_autopage) {
+        s_dwell_ticks = 0;                 /* carousel off — the wheel drives the pages */
     } else if (++s_dwell_ticks >= CONFIG_ZIGNODE_OLED_PAGE_SECONDS * 10) {
         s_dwell_ticks = 0;
         s_page = (s_page + 1) % NPAGES;
@@ -462,6 +486,21 @@ static void apply_flip(void)
 bool zn_oled_present(void) { return s_dev != NULL; }
 bool zn_oled_flipped(void) { return s_flip; }
 
+bool zn_oled_autopage(void) { return s_autopage; }
+
+esp_err_t zn_oled_set_autopage(bool on)
+{
+    s_autopage = on;
+    nvs_handle_t h;
+    if (nvs_open(OLED_NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, OLED_NVS_KEY_AUTOPAGE, on ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "auto-paging %s", on ? "on" : "off");
+    return ESP_OK;
+}
+
 esp_err_t zn_oled_set_flip(bool flipped)
 {
     if (!s_dev) return ESP_ERR_NOT_SUPPORTED;
@@ -500,10 +539,16 @@ static esp_err_t oled_init(void)
 #else
     s_flip = false;
 #endif
+#if CONFIG_ZIGNODE_OLED_AUTO_PAGE
+    s_autopage = true;
+#else
+    s_autopage = false;
+#endif
     nvs_handle_t nh;
     if (nvs_open(OLED_NVS_NS, NVS_READONLY, &nh) == ESP_OK) {
         uint8_t v;
         if (nvs_get_u8(nh, OLED_NVS_KEY_FLIP, &v) == ESP_OK) s_flip = (v != 0);
+        if (nvs_get_u8(nh, OLED_NVS_KEY_AUTOPAGE, &v) == ESP_OK) s_autopage = (v != 0);
         nvs_close(nh);
     }
 
@@ -527,5 +572,9 @@ const zn_module_t zn_mod_oled = { .name = "oled", .init = oled_init, .on_event =
 bool      zn_oled_present(void)          { return false; }
 bool      zn_oled_flipped(void)          { return false; }
 esp_err_t zn_oled_set_flip(bool flipped) { (void)flipped; return ESP_ERR_NOT_SUPPORTED; }
+void      zn_oled_page_step(int delta)   { (void)delta; }
+void      zn_oled_page_home(void)        { }
+bool      zn_oled_autopage(void)         { return false; }
+esp_err_t zn_oled_set_autopage(bool on)  { (void)on; return ESP_ERR_NOT_SUPPORTED; }
 
 #endif /* CONFIG_ZIGNODE_ENABLE_OLED && BOARD_HAS_OLED */

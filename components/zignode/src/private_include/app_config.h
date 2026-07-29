@@ -9,7 +9,15 @@
 #pragma once
 
 /* ---- Actuator ---- */
+/* Which driver the pump is wired to (Kconfig choice; NVS overrides it at runtime). A Kconfig bool
+ * that is 'n' is not defined at all, so these must be tested by the preprocessor. */
+#if CONFIG_ZIGNODE_PUMP_MODE_RELAY
+#define DEFAULT_PUMP_MODE            PUMP_MODE_RELAY
+#elif CONFIG_ZIGNODE_PUMP_MODE_TRANSISTOR
+#define DEFAULT_PUMP_MODE            PUMP_MODE_TRANSISTOR
+#else
 #define DEFAULT_PUMP_MODE            PUMP_MODE_BOTH   /* drive both G1+G2; single modes free a pin for moisture */
+#endif
 
 /* ---- Safety ---- */
 #define DEFAULT_MAX_RUNTIME_S        300u    /* hard auto-off after this many seconds ON      */

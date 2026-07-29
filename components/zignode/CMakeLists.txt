@@ -44,6 +44,7 @@ idf_component_register(
         "src/sys_health.c"
         "src/i2c_bus.c"
         "src/oled.c"
+        "src/scroll.c"
         "src/beeper.c"
         "src/rtc.c"
         "src/sd.c"

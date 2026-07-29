@@ -345,6 +345,39 @@ menu "ZigNode"
             web panel is persisted in NVS and overrides it, so a rebuild never silently undoes a
             flip the user chose.
 
+    config ZIGNODE_OLED_AUTO_PAGE
+        bool "Cycle the OLED pages automatically"
+        depends on ZIGNODE_ENABLE_OLED
+        default n
+        help
+            Off by default. With a Scroll unit attached the wheel pages the display, and a screen
+            that also advances on its own fights whoever is reading it. Turn this on for a board
+            with no input device, so the other pages are reachable at all. Runtime-toggleable in
+            the web panel; the runtime value is kept in NVS and overrides this.
+
+            The Pump page is pinned while the pump runs either way.
+
+    config ZIGNODE_ENABLE_SCROLL
+        bool "Enable the M5Stack Unit Scroll (U186) encoder"
+        depends on ZIGNODE_ENABLE_OLED
+        default n
+        help
+            A hollow-shaft encoder + button + RGB LED behind an STM32F030 at I2C 0x40. It shares
+            the OLED/RTC bus (SDA, SCL, 3V3, GND) and needs no pins of its own.
+
+            Turning it pages the display, pressing it returns to the Pump page, and its LED
+            mirrors the pump so the unit doubles as a status light.
+
+    config ZIGNODE_SCROLL_COUNTS_PER_STEP
+        int "Encoder counts per page turn"
+        depends on ZIGNODE_ENABLE_SCROLL
+        range 1 24
+        default 4
+        help
+            The EC10E gives 12 pulses per revolution, but whether the unit's firmware reports one
+            count per detent or per pulse is not documented — so this is tunable rather than
+            assumed. Raise it if one click jumps several pages, lower it if the wheel feels heavy.
+
     config ZIGNODE_OLED_PAGE_SECONDS
         int "Seconds to show each OLED page before turning to the next"
         depends on ZIGNODE_ENABLE_OLED
@@ -380,6 +413,25 @@ menu "ZigNode"
             Mirrors the event log / telemetry to a microSD card. OFF by default: on the Expansion
             Base the SD SPI pins (D8/D9/D10) OVERLAP the pump pins (D9/D10), so enabling it means
             relocating the pump with the two overrides below. See docs/BOARDS.md.
+
+    choice ZIGNODE_PUMP_MODE
+        prompt "Default pump drive mode"
+        default ZIGNODE_PUMP_MODE_BOTH
+        help
+            Which driver the pump is actually wired to. This is only the DEFAULT — the mode is
+            stored in NVS and settable at runtime from Home Assistant or the panel.
+
+            "Both" is the safe universal choice when you do not know: it drives both pins, so a
+            pump on either path works. The cost is that no pin is left free, which disables the
+            on-board moisture ADC. Pick the single mode you actually wired to get that pin back.
+
+        config ZIGNODE_PUMP_MODE_RELAY
+            bool "Relay only (active-LOW, mains via an opto-isolated board)"
+        config ZIGNODE_PUMP_MODE_TRANSISTOR
+            bool "Transistor only (active-HIGH, DC via a logic-level N-MOSFET)"
+        config ZIGNODE_PUMP_MODE_BOTH
+            bool "Both (universal; on-board moisture ADC unavailable)"
+    endchoice
 
     config ZIGNODE_PIN_TRANSISTOR_GPIO
         int "Override transistor-path GPIO (-1 = use the board default)"

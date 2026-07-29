@@ -39,6 +39,7 @@ extern const zn_module_t zn_mod_rtc;
 #endif
 #if CONFIG_ZIGNODE_ENABLE_OLED && defined(BOARD_HAS_OLED)
 extern const zn_module_t zn_mod_oled;
+extern const zn_module_t zn_mod_scroll;
 #endif
 #if CONFIG_ZIGNODE_ENABLE_BEEPER && defined(BOARD_HAS_BUZZER)
 extern const zn_module_t zn_mod_beeper;
@@ -77,6 +78,9 @@ static const zn_module_t *const s_modules[] = {
 #endif
 #if CONFIG_ZIGNODE_ENABLE_OLED && defined(BOARD_HAS_OLED)
     &zn_mod_oled,
+#if CONFIG_ZIGNODE_ENABLE_SCROLL && defined(BOARD_HAS_I2C)
+    &zn_mod_scroll,          /* after oled: it pages the display, so that must exist first */
+#endif
 #endif
 #if CONFIG_ZIGNODE_ENABLE_BEEPER && defined(BOARD_HAS_BUZZER)
     &zn_mod_beeper,
