@@ -50,21 +50,32 @@ jobs:
         run: node --check docs/zigbee2mqtt/zignode.js && node --check tools/check_web.js
 
   lint:
-    name: lint (advisory)
+    name: lint
     runs-on: ubuntu-latest
+    # Every step here BLOCKS. The previous version marked them continue-on-error, which meant the
+    # job reported green while all three failed — pre-commit, eslint and 3112 clang-format
+    # violations — and a green check that cannot fail is worse than no check at all.
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                    # the clang-format step diffs against the base commit
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - name: pre-commit
         uses: pre-commit/action@v3.0.1
-        continue-on-error: true            # advisory-first; tighten to blocking later
       - name: eslint
-        run: npx --yes eslint@9 docs/zigbee2mqtt/*.js tools/*.js
-        continue-on-error: true
-      - name: clang-format check
+        # The flat config requires the `globals` package, so the deps have to be installed —
+        # `npx eslint` alone resolved eslint but not its config's imports, and the step failed
+        # with "Cannot find module 'globals'" every single run.
         run: |
-          find components/zignode/src -name '*.c' -o -name '*.h' | xargs clang-format --dry-run --Werror
-        continue-on-error: true
+          npm install --no-audit --no-fund
+          npm run lint
+      # clang-format is deliberately NOT run here. Measured against the tree it disagrees on ~4480
+      # lines (967 in zigbee_device.c alone) — not style drift but a fundamentally different
+      # layout, mostly re-wrapping the deliberately column-aligned trailing comments that carry
+      # this codebase's explanations. Enforcing it would either mean a 4480-line reformat that
+      # buries real changes (which CONTRIBUTING explicitly forbids) or mixed styles inside every
+      # file. .clang-format stays in the repo as an opt-in helper; the house style is hand-kept
+      # and reviewed, and .editorconfig covers the mechanical parts (indent, LF, final newline).

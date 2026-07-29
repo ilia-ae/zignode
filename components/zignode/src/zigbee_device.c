@@ -1349,9 +1349,21 @@ void zn_zigbee_report_moisture(int percent)
 
 void zn_zigbee_factory_reset(void)
 {
-    ESP_LOGW(TAG, "factory reset: leaving network + erasing zb storage");
+    ESP_LOGW(TAG, "factory reset: stopping pump, clearing settings, leaving network");
     zn_event_log_add(EVT_FACTORY_RESET, 0);
     zn_status_led_set(LED_STATE_CONFIG);
+
+    /* esp_zb_factory_reset() reboots, and a reboot with the pump latched ON keeps watering until
+     * the next boot parks the pins — the same reason the OTA path stops it first. */
+    zn_pump_set(false);
+
+    /* The Zigbee call only clears zb_storage. Everything the user configured lives in the app's
+     * own NVS namespace, so without this a "factory reset" left the pump settings, watering
+     * program, Wi-Fi credentials and antenna choice fully intact — which is not what anyone means
+     * by the words, and not what the button's own documentation promised. Erase BEFORE handing
+     * over to the Zigbee stack, because that call does not return. */
+    zn_settings_factory_erase();
+
     esp_zb_factory_reset();   /* leaves network, erases zb_storage, and reboots */
 }
 

@@ -6,6 +6,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+- **CI lint blocks now.** All three lint steps carried `continue-on-error`, so the job reported
+  green while pre-commit, eslint and clang-format all failed every run — a check that cannot fail
+  is worse than no check. pre-commit and eslint are now gates (eslint failed purely because CI ran
+  `npx eslint` without installing the config's `globals` dependency; `check-yaml` failed on the
+  Home Assistant blueprint's legitimate `!input` tag, now split into a strict pass plus an
+  `--unsafe` pass for that directory). clang-format was removed rather than left falsely green —
+  see CONTRIBUTING for the measurement behind that.
+
 ### Added
 - **Display orientation is a setting.** Which way up the Expansion Base ends up depends on how it
   is mounted, so the OLED can be rotated **180°** from the web panel (*Display → Upright / Flip
@@ -16,6 +25,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   produces a mirror image rather than a rotation. Verified on hardware.
 
 ### Fixed
+- **Factory reset now actually resets.** A long button press only ran `esp_zb_factory_reset()`,
+  which clears Zigbee storage — every app setting (pump config, watering program and budgets,
+  Wi-Fi credentials, antenna choice, display orientation, lifetime counter) survived, despite the
+  button's own documentation promising otherwise. It now stops the pump, erases the whole app NVS
+  namespace, then leaves the network and reboots. The **event log is deliberately kept**: it lives
+  in its own partition, holds no credentials, and is the only record of *why* a device was reset.
 - **"Today" ignored manual runs.** The counter behind it is the engine's automation-only budget, so
   a manual button dose left it reading 0 and looked broken. The display now shows pump-seconds from
   every source (`zn_pump_today_all_s()`), with the automation share alongside; the daily safety

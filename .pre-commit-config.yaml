@@ -9,7 +9,15 @@ repos:
       - id: end-of-file-fixer
       - id: mixed-line-ending
         args: ['--fix=lf']
+      # Home Assistant blueprints legitimately use HA-only tags (`!input`), which a strict YAML
+      # load cannot construct. Splitting the check keeps everything else strict rather than
+      # weakening it repo-wide just to accommodate two files.
       - id: check-yaml
+        exclude: '^docs/home-assistant/'
+      - id: check-yaml
+        name: check-yaml (Home Assistant, custom tags allowed)
+        files: '^docs/home-assistant/.*\.ya?ml$'
+        args: ['--unsafe']            # syntax only; does not resolve !input and friends
       - id: check-json
       - id: check-merge-conflict
       - id: check-executables-have-shebangs

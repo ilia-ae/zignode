@@ -19,7 +19,14 @@ advisory lint. Please run them locally first.
 
 - Install the hooks once: `pipx install pre-commit && pre-commit install`.
 - C is 4-space, ~100 cols, functions brace-on-next-line (see `.clang-format`, `.editorconfig`).
-  clang-format/-tidy are **advisory** — don't mass-reformat existing files in a feature PR.
+  **clang-format is not run in CI and is not a gate.** Measured against the tree it disagrees on
+  ~4480 lines — mostly re-wrapping the column-aligned trailing comments this codebase uses to carry
+  its explanations — so enforcing it would mean either a reformat that buries real changes or mixed
+  styles inside every file. `.clang-format` is there if you want it on new code; match the
+  surrounding file first, and **never mass-reformat in a feature PR**.
+- `pre-commit` and `eslint` **do** block CI. They check mechanical, objective things
+  (whitespace, line endings, YAML/JSON validity, spelling, Python and JS lint), so a failure there
+  is a real defect rather than a style opinion.
 - The JS converter / tools: `npm run lint`. Python tools: `ruff check`.
 - Commits are **GPG-signed**. Keep messages imperative and explain the *why*.
 

@@ -98,6 +98,31 @@ void zn_nvs_store_init(void)
     ESP_ERROR_CHECK(err);
 }
 
+esp_err_t zn_settings_factory_erase(void)
+{
+    /* Wipes the WHOLE app namespace in one go rather than deleting known keys: every module that
+     * persists anything (pump settings, the watering program and its budgets, the antenna choice,
+     * display orientation, panel autostart, Wi-Fi credentials, the lifetime run counter) shares
+     * this namespace, and a hand-maintained key list would silently miss the next module someone
+     * adds. "Erase everything here" cannot rot; "erase these twelve keys" will.
+     *
+     * The event-log partition is deliberately NOT touched: it lives outside this namespace, holds
+     * no credentials, and is the only record of WHY a device was reset — which is exactly the
+     * question you have after finding one back at defaults. */
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "factory erase: cannot open '%s': %s", NVS_NS, esp_err_to_name(err));
+        return err;
+    }
+    err = nvs_erase_all(h);
+    if (err == ESP_OK) err = nvs_commit(h);      /* commit BEFORE the caller reboots us */
+    nvs_close(h);
+    if (err == ESP_OK) ESP_LOGW(TAG, "factory erase: '%s' namespace cleared", NVS_NS);
+    else               ESP_LOGE(TAG, "factory erase failed: %s", esp_err_to_name(err));
+    return err;
+}
+
 void zn_pump_settings_load(pump_settings_t *out)
 {
     nvs_handle_t h;

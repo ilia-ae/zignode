@@ -44,3 +44,10 @@ void zn_pump_settings_load(pump_settings_t *out);
 void zn_pump_settings_save(const pump_settings_t *s);
 /* Persists the current the settings snapshot. */
 void zn_pump_settings_save_field(void);
+
+/* Clear every persisted app setting — the factory-reset half that is NOT Zigbee. Erases the whole
+ * app NVS namespace (pump settings, watering program + budgets, antenna, display orientation,
+ * panel autostart, Wi-Fi credentials, lifetime run counter). The event log is a separate partition
+ * and is left intact on purpose: it holds no credentials and records why the reset happened.
+ * Commits before returning, because the caller reboots immediately afterwards. */
+esp_err_t zn_settings_factory_erase(void);

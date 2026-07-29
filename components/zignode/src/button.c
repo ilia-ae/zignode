@@ -4,7 +4,10 @@
  * Gestures (thresholds from app_config.h):
  *   - single short press                                -> TOGGLE pump ON/OFF (persistent)
  *   - double press (two press-downs within DOUBLECLICK) -> toggle auto-water + report
- *   - long press (held >=LONGPRESS)                     -> Zigbee factory reset
+ *   - long press (held >=LONGPRESS)                     -> FULL factory reset: stops the pump,
+ *     erases every persisted app setting (pump config, watering program, Wi-Fi credentials,
+ *     antenna, display orientation), leaves the Zigbee network and reboots. The event log is
+ *     kept — it is the record of why the device was reset.
  *
  * The ISR does nothing but drop an edge token on a queue; ALL debounce, timing and
  * gesture logic lives in a plain FreeRTOS task, so we never touch drivers or take a
