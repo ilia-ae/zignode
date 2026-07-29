@@ -1,0 +1,73 @@
+# site.defaults — everything that is true about YOUR installation rather than about the firmware.
+#
+# Copy to `site.defaults` (gitignored) and edit. tools/build_board.sh layers it LAST, so it wins
+# over sdkconfig.defaults, the board profile and the channel:
+#
+#     sdkconfig.defaults  ->  boards/<board>.defaults  ->  variants/<channel>.defaults  ->  site.defaults
+#      (firmware-wide)         (which board)              (release/beta/debug/dev)         (this deployment)
+#
+# Only list what you actually change; anything omitted keeps the layer below. Values here are
+# BUILD-TIME defaults — the timezone, display orientation and panel autostart can also be changed
+# at runtime, and a runtime change is stored in NVS and OVERRIDES this file, so a rebuild never
+# silently undoes something you set on the device.
+#
+# SPDX-License-Identifier: MIT
+
+# ---- Wi-Fi (ESP32-C6 only) --------------------------------------------------------------------
+# Kept here, not in git: `site.defaults` is gitignored precisely so credentials never land in a
+# commit. NVS-stored credentials, if any, win over these.
+CONFIG_ZIGNODE_WIFI_SSID="your-ssid"
+CONFIG_ZIGNODE_WIFI_PASSWORD="your-password"
+
+# Name the panel answers to: http://<name>.local/ . Give a second board a different name or the
+# two fight over mDNS (the `dev` channel already sets zignode-dev).
+CONFIG_ZIGNODE_MDNS_HOST="zignode"
+
+# Optional HTTP Basic password for the panel. Empty = no auth. Set it if the LAN is not trusted:
+# without it, anyone who can reach the device can run the pump and upload firmware.
+CONFIG_ZIGNODE_WEB_PASSWORD=""
+
+# ---- Clock ------------------------------------------------------------------------------------
+# POSIX TZ string, NOT an offset — an offset cannot express daylight saving, so a 06:00 watering
+# rule would drift by an hour twice a year anywhere that observes it.
+# MIND THE INVERTED SIGN: UTC+5 is written "-5".
+#   Almaty / Kazakhstan (UTC+5, no DST, single zone since 2024-03-01)   <+05>-5
+#   Dubai (UTC+4, no DST)                                              GST-4
+#   Moscow (UTC+3, no DST)                                             MSK-3
+#   Berlin (UTC+1, DST)                                                CET-1CEST,M3.5.0,M10.5.0/3
+#   London (UTC+0, DST)                                                GMT0BST,M3.5.0/1,M10.5.0
+CONFIG_ZIGNODE_TZ="<+05>-5"
+
+# ---- Pump wiring ------------------------------------------------------------------------------
+# GPIOs for the two drive paths. -1 keeps the board's own default (see docs/BOARDS.md for what
+# that is per board). Change these when your wiring differs, or to free the board's default pins
+# for something else — e.g. the XIAO Expansion Base needs the pump moved off D9/D10 before the
+# microSD card can use them.
+#
+#   transistor path = active-HIGH  (logic-level N-MOSFET, DC pumps)
+#   relay path      = active-LOW   (opto-isolated relay board, mains pumps)
+#
+# Read the Safety section of the README before wiring either: external pull-up/pull-down resistors
+# are mandatory, or the pump can twitch on during reset.
+CONFIG_ZIGNODE_PIN_TRANSISTOR_GPIO=-1
+CONFIG_ZIGNODE_PIN_RELAY_GPIO=-1
+
+# Rated pump power, used only to estimate energy in the panel (there is no current sensor).
+# 0 leaves the estimate off.
+CONFIG_ZIGNODE_POWER_MW=0
+
+# ---- Display (boards with an OLED) ------------------------------------------------------------
+# Which way up the Expansion Base ends up depends on how it is mounted. Runtime-changeable in the
+# panel; NVS wins over this.
+CONFIG_ZIGNODE_OLED_FLIP=n
+CONFIG_ZIGNODE_OLED_PAGE_SECONDS=5
+
+# ---- Peripherals --------------------------------------------------------------------------------
+# SD logging is OFF by default because its SPI pins overlap the pump pads on the Expansion Base.
+# To enable it, relocate the pump above FIRST, then set this to y.
+CONFIG_ZIGNODE_ENABLE_SD=n
+
+# ---- Zigbee -------------------------------------------------------------------------------------
+# Pin the join to your coordinator's channel: scanning every channel is slow and can land the
+# device on a neighbouring network. 0 = scan all.
+CONFIG_ZIGNODE_ZB_PRIMARY_CHANNEL=11

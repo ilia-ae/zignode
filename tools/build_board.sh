@@ -35,12 +35,18 @@ build_one() {
     [ -n "${TARGET[$board]:-}" ] || { echo "unknown board: $board" >&2; exit 1; }
 
     local defaults="sdkconfig.defaults;boards/$board.defaults"
+    # site.defaults (gitignored, see site.defaults.example) is appended LAST so a deployment's own
+    # settings — Wi-Fi credentials, timezone, pump GPIOs, mDNS name — win over the firmware
+    # defaults, the board profile and the channel. Without it every build would need those values
+    # passed on the command line, which is how they end up committed by accident.
+    local site="$root/site.defaults"
     local bd="build.$board"
     if [ -n "$variant" ]; then
         [ -f "variants/$variant.defaults" ] || { echo "unknown variant: $variant (release|beta|debug|dev)" >&2; exit 1; }
         defaults="$defaults;variants/$variant.defaults"
         bd="build.$board.$variant"
     fi
+    [ -f "$site" ] && defaults="$defaults;$site"
 
     echo "=== $board${variant:+ [$variant]} (${TARGET[$board]}) -> $bd ==="
     local args=("$@"); [ ${#args[@]} -eq 0 ] && args=(build)

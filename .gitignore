@@ -35,3 +35,6 @@ sdkconfig.bak-prerename
 # npm tooling deps — installed by CI, never committed
 node_modules/
 package-lock.json
+
+# Per-deployment settings (Wi-Fi credentials, timezone, pump GPIOs) — see site.defaults.example
+site.defaults

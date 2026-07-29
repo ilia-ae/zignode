@@ -31,6 +31,15 @@ The build config is **layered**, applied in order (later wins):
 2. **`sdkconfig.defaults.<target>`** — IDF auto-applies this (e.g. `.esp32c6` = Wi-Fi + End Device).
 3. **`boards/<board>.defaults`** — the board choice + its module toggles.
 4. **`variants/<channel>.defaults`** — an optional build channel.
+5. **`site.defaults`** — **your deployment**, and it wins over everything above. Gitignored, so
+   Wi-Fi credentials cannot be committed by accident. Copy `site.defaults.example` and edit: it
+   gathers the settings that describe an installation rather than the firmware — Wi-Fi, mDNS name,
+   **timezone**, **pump GPIOs**, display orientation, SD, Zigbee channel. `tools/build_board.sh`
+   layers it automatically when the file exists.
+
+   Note that timezone, display orientation and panel autostart can also be changed **at runtime**;
+   a runtime change is stored in NVS and **overrides** this file, so a rebuild never silently
+   undoes something set on the device.
 
 Channels live in `variants/`:
 
