@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: '20' }
       - name: RTC date math
         run: cc -Icomponents/zignode/src/private_include -Wall -Wextra -O2 test/host/test_timeconv.c -o /tmp/tc && /tmp/tc
@@ -61,7 +61,7 @@ jobs:
           fetch-depth: 0                    # the clang-format step diffs against the base commit
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: '20' }
       - name: pre-commit
         uses: pre-commit/action@v3.0.1
