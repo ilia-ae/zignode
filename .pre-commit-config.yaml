@@ -1,5 +1,15 @@
 # pre-commit hooks.  Install:  pipx install pre-commit && pre-commit install
-# clang-format and eslint run CHECK-ONLY in CI (advisory), so committing never reformats the tree.
+# eslint runs in CI as a gate; clang-format is deliberately not enforced (see CONTRIBUTING).
+
+# NEVER let the whitespace/end-of-file fixers near binary files. CI caught these hooks rewriting
+# LICENSE.ots — appending a "missing" final newline to an OpenTimestamps proof silently destroys
+# it, and those proofs are this project's authorship evidence. node_modules/ is tooling, not ours.
+exclude: |
+  (?x)^(
+    node_modules/.*
+    |.*\.(ots|png|jpg|jpeg|gif|ico|bin|elf|tgz|gz|woff2?)
+  )$
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

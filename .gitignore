@@ -31,3 +31,7 @@ compile_commands.json
 # Local Wi-Fi credentials layered into isolated board builds — never commit
 sdkconfig.creds.local
 sdkconfig.bak-prerename
+
+# npm tooling deps — installed by CI, never committed
+node_modules/
+package-lock.json
