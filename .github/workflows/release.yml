@@ -72,7 +72,7 @@ jobs:
           awk "/^## \\[$ver\\]/{f=1;print;next} /^## \\[/{f=0} f" components/zignode/CHANGELOG.md > out/notes.md
           [ -s out/notes.md ] || echo "See CHANGELOG.md" > out/notes.md
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           body_path: out/notes.md
           generate_release_notes: true
