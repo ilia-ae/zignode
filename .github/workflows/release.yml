@@ -21,7 +21,7 @@ jobs:
     env:
       HAS_REGISTRY_TOKEN: ${{ secrets.IDF_COMPONENT_API_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Skip notice
         if: env.HAS_REGISTRY_TOKEN != 'true'
         run: echo "::warning::IDF_COMPONENT_API_TOKEN is not set — skipping the registry upload."
@@ -42,7 +42,7 @@ jobs:
     name: GitHub release + per-board binaries
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build all boards (release channel)
         uses: espressif/esp-idf-ci-action@v1
         with:
