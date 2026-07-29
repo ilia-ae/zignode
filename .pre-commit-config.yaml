@@ -38,7 +38,14 @@ repos:
     rev: v2.3.0
     hooks:
       - id: codespell
-        args: ['--skip=*.ots,*.png,*.svg,*.lock,build*,dist,managed_components', '-L=ser,parms,nd,te']
+        # Domain terms codespell mistakes for typos — all five would be WRONG to "correct":
+        #   ot           OpenThread (ot-cli, the ot_ prefix) in docs/MATTER.md
+        #   selv         Safety Extra-Low Voltage — an electrical-safety standard, and "SELF"
+        #                in a mains-wiring document would be actively misleading
+        #   doubleclick  our own BUTTON_DOUBLECLICK_MS macro
+        args:
+          - '--skip=*.ots,*.png,*.svg,*.lock,build*,dist,managed_components,node_modules'
+          - '-L=ser,parms,nd,te,ot,selv,doubleclick'
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.8.4
     hooks:
