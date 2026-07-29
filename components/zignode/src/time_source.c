@@ -5,6 +5,7 @@
  * Copyright (c) 2026 Ilia Arestov
  */
 #include "time_source.h"
+#include "nvs.h"
 
 #include <string.h>
 #include <time.h>
@@ -128,12 +129,70 @@ static void poll_cb(void *arg)
     esp_timer_start_once(s_poll, next_us);
 }
 
+/* ---- timezone ---------------------------------------------------------------------------
+ * A POSIX TZ string rather than a fixed offset, because an offset cannot express daylight
+ * saving: "+1 hour" is wrong for half the year anywhere that observes it, and a watering rule
+ * written as 06:00 would drift by an hour twice a year. tzset() applies the DST rules for us. */
+
+#define TZ_NVS_NS   "plantpump"
+#define TZ_NVS_KEY  "tz"
+
+static char s_tz[40];
+
+static void tz_apply(const char *tz)
+{
+    setenv("TZ", tz, 1);
+    tzset();
+    snprintf(s_tz, sizeof(s_tz), "%s", tz);
+}
+
+const char *zn_time_tz(void) { return s_tz; }
+
+esp_err_t zn_time_set_tz(const char *tz)
+{
+    if (!tz || !*tz || strlen(tz) >= sizeof(s_tz)) return ESP_ERR_INVALID_ARG;
+
+    tz_apply(tz);
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(TZ_NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_str(h, TZ_NVS_KEY, tz);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    /* Log the resulting wall clock, not just the string: a POSIX TZ has an INVERTED sign
+     * (Dubai/UTC+4 is "GST-4"), so seeing the time makes a sign slip obvious immediately. */
+    time_t now = time(NULL);
+    struct tm lt;
+    localtime_r(&now, &lt);
+    ESP_LOGW(TAG, "timezone set to '%s' -> local %02d:%02d", tz, lt.tm_hour, lt.tm_min);
+    return err;
+}
+
+/* Called from the init prologue, well before the time MODULE starts: the RTC (CORE band) seeds
+ * the clock before the time module (RADIO band) would run, so the zone must already be set or
+ * that first reading is interpreted — and logged as "local" — in the wrong one.
+ * Rules are written in LOCAL minutes past midnight, so a wrong zone means a "06:00" rule fires
+ * at the right number on the wrong morning. Kconfig supplies the default; a value set at runtime
+ * lives in NVS and overrides it, so a rebuild never silently moves the clock. */
+void zn_time_init_tz(void)
+{
+    char tz[sizeof(s_tz)];
+    size_t len = sizeof(tz);
+    nvs_handle_t nh;
+    bool from_nvs = false;
+    if (nvs_open(TZ_NVS_NS, NVS_READONLY, &nh) == ESP_OK) {
+        from_nvs = (nvs_get_str(nh, TZ_NVS_KEY, tz, &len) == ESP_OK);
+        nvs_close(nh);
+    }
+    tz_apply(from_nvs ? tz : CONFIG_ZIGNODE_TZ);
+    ESP_LOGI(TAG, "timezone %s (%s)", s_tz, from_nvs ? "from NVS" : "build default");
+}
+
 esp_err_t zn_time_init(void)
 {
-    /* POSIX TZ string. Rules are written in LOCAL minutes past midnight, so without this a
-     * "06:00" rule would fire at 06:00 UTC — right number, wrong morning. */
-    setenv("TZ", CONFIG_ZIGNODE_TZ, 1);
-    tzset();
+    if (!s_tz[0]) zn_time_init_tz();       /* belt and braces if the prologue ever skips it */
 
 #if CONFIG_ZIGNODE_ENABLE_WIFI
     /* SNTP registers an IP event handler, so the netif layer and the default event loop have

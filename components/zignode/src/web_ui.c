@@ -207,7 +207,7 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"wifi_bssid\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"wifi_phy\":\"%s\","
         "\"ip\":\"%u.%u.%u.%u\",\"gw\":\"" IPSTR "\",\"mask\":\"" IPSTR "\",\"mdns\":\"%s\","
         "\"wifi_up_s\":%lu,\"wifi_connects\":%lu,\"wifi_drops\":%lu,\"window_left\":%u,"
-        "\"antenna_ext\":%d,\"web_autostart\":%d,\"oled\":%d,\"oled_flip\":%d,"
+        "\"antenna_ext\":%d,\"web_autostart\":%d,\"oled\":%d,\"oled_flip\":%d,\"tz\":\"%s\","
         "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_min\":%lu,\"ping_max\":%lu,"
         "\"ping_avg\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
         "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\",\"utc_offset\":%ld,"
@@ -249,6 +249,7 @@ static esp_err_t h_status(httpd_req_t *req)
         (unsigned)zn_wifi_remaining_min(),
         zn_board_antenna_external() ? 1 : 0, zn_web_autostart() ? 1 : 0,
         zn_oled_present() ? 1 : 0, zn_oled_flipped() ? 1 : 0,
+        zn_time_tz(),
         ptarget, (unsigned long)prtt, (unsigned long)rmin, (unsigned long)rmax,
         (unsigned long)ravg, (unsigned long)psent, (unsigned long)plost,
         (int)zn_time_source(),
@@ -338,6 +339,56 @@ static esp_err_t h_antenna(httpd_req_t *req)
         return httpd_resp_sendstr(req, esp_err_to_name(e));
     }
     return httpd_resp_sendstr(req, ext ? "external antenna (u.FL)" : "on-board ceramic antenna");
+}
+
+/* Pull a plain string value out of {"key":"value"}. Deliberately minimal — no escapes, no
+ * nesting: the only string this panel ever posts is a POSIX TZ, which has none. */
+static bool json_str(const char *body, const char *key, char *out, size_t out_len)
+{
+    char pat[24];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(body, pat);
+    if (!p) return false;
+    p = strchr(p + strlen(pat), ':');
+    if (!p) return false;
+    p = strchr(p, '"');
+    if (!p) return false;
+    const char *end = strchr(++p, '"');
+    if (!end) return false;
+    size_t n = (size_t)(end - p);
+    if (n == 0 || n >= out_len) return false;
+    memcpy(out, p, n);
+    out[n] = '\0';
+    return true;
+}
+
+static esp_err_t h_tz(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    char body[96];
+    if (read_body(req, body, sizeof(body)) < 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+
+    char tz[40];
+    if (!json_str(body, "tz", tz, sizeof(tz)))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "expected {\"tz\":\"<POSIX TZ>\"}");
+
+    esp_err_t e = zn_time_set_tz(tz);
+    if (e != ESP_OK) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, esp_err_to_name(e));
+    }
+    /* Echo the resulting local time: a POSIX TZ has an INVERTED sign (Dubai/UTC+4 is "GST-4"),
+     * so showing the clock is the fastest way to catch a sign slip. */
+    char now[32] = "";
+    if (zn_time_source() != ZN_TIME_NONE) {
+        time_t t = time(NULL);
+        struct tm lt;
+        localtime_r(&t, &lt);
+        strftime(now, sizeof(now), "%Y-%m-%d %H:%M:%S", &lt);
+    }
+    char msg[96];
+    snprintf(msg, sizeof(msg), "timezone %s%s%s", tz, now[0] ? " -> " : "", now);
+    return httpd_resp_sendstr(req, msg);
 }
 
 static esp_err_t h_display(httpd_req_t *req)
@@ -653,6 +704,7 @@ esp_err_t zn_web_start(void)
         {.uri = "/api/reboot",  .method = HTTP_POST, .handler = h_reboot},
         {.uri = "/api/antenna", .method = HTTP_POST, .handler = h_antenna},
         {.uri = "/api/display", .method = HTTP_POST, .handler = h_display},
+        {.uri = "/api/tz",      .method = HTTP_POST, .handler = h_tz},
         {.uri = "/api/web",     .method = HTTP_POST, .handler = h_web},
         {.uri = "/api/rules",   .method = HTTP_GET,  .handler = h_rules},
         {.uri = "/api/rule",    .method = HTTP_POST, .handler = h_rule_put},

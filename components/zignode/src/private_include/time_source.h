@@ -70,3 +70,17 @@ void zn_rtc_write(uint32_t unix_s);
  * the stack is up. Implemented in zigbee_device.c, declared here so the time module owns the
  * schedule rather than scattering it. */
 void zn_time_request_zigbee(void);
+
+/* Apply the timezone. Called from the init prologue rather than from the time module, because the
+ * RTC (CORE band) seeds the clock before the time module (RADIO band) would run — so the zone has
+ * to be in place first or that first reading is interpreted in the wrong one. */
+void zn_time_init_tz(void);
+
+/* The POSIX TZ string currently in effect (never NULL). */
+const char *zn_time_tz(void);
+
+/* Set the timezone at runtime and persist it. A POSIX TZ string, NOT an offset — an offset
+ * cannot express daylight saving, so a 06:00 watering rule would drift by an hour twice a year
+ * anywhere that observes it. Mind the INVERTED sign: Dubai (UTC+4) is "GST-4", Berlin is
+ * "CET-1CEST,M3.5.0,M10.5.0/3". Applied immediately; `CONFIG_ZIGNODE_TZ` is only the default. */
+esp_err_t zn_time_set_tz(const char *tz);

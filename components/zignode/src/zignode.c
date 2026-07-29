@@ -88,6 +88,14 @@ esp_err_t zignode_init(const zignode_config_t *cfg)
 
     /* 2. Persistent settings + rule model, then push the settings into the safety core. */
     if (s_cfg.init_nvs) zn_nvs_store_init();
+
+    /* The timezone has to be in place BEFORE anything can seed or print a clock. The RTC module
+     * lives in the CORE band and the time module in the RADIO band, so without this the RTC set
+     * the clock and logged it as "local" while TZ was still the default — and any time-of-day
+     * evaluation in between would have used the wrong zone. It is only setenv()+tzset(), with no
+     * dependency on the radio, so there is no reason for it to wait. Needs NVS above, since a
+     * runtime-set zone overrides the build default. */
+    zn_time_init_tz();
     zn_pump_settings_load(zn_settings());
     ESP_LOGI(TAG, "settings: mode=%s max_runtime=%us auto=%d moisture=%d",
              zn_settings()->mode == PUMP_MODE_RELAY ? "relay" :

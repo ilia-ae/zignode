@@ -323,7 +323,12 @@ static void page_clock(void)
     zn_time_stats(&zb, &sn, &off, &utc);
     kv(4, "zb / sntp", "%lu / %lu", (unsigned long)zb, (unsigned long)sn);
     kv(5, "drift", "%+ld s", (long)off);
-    kv(6, "UTC", "%+ld", (long)(utc / 3600));
+    /* The zone ABBREVIATION, not just the offset: it flips CET->CEST across a DST boundary, so
+     * one glance says both "which zone" and "is summer time in effect". ESP-IDF's newlib struct tm
+     * has no tm_zone, so this comes from the POSIX tzname[] pair that tzset() fills, indexed by
+     * whether DST is currently in effect. */
+    const char *zname = tzname[(t.tm_isdst > 0) ? 1 : 0];
+    kv(6, "zone", "%s %+ld", (t.tm_year >= 124 && zname && *zname) ? zname : "?", (long)(utc / 3600));
 }
 
 typedef struct { const uint8_t *ic; const char *title; void (*draw)(void); } zn_page_t;
