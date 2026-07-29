@@ -4,6 +4,24 @@ All notable changes to the `zignode` component are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Display orientation is a setting.** Which way up the Expansion Base ends up depends on how it
+  is mounted, so the OLED can be rotated **180°** from the web panel (*Display → Upright / Flip
+  180°*, shown only when a display is present) or via `POST /api/display {"flip":0|1}`. Applied
+  immediately with a redraw — no reboot — and persisted in NVS. `ZIGNODE_OLED_FLIP` supplies the
+  build default, which NVS overrides so a rebuild never silently undoes the user's choice.
+  *Note:* 180° on an SSD1306 needs **both** segment-remap and COM-scan-direction; doing one alone
+  produces a mirror image rather than a rotation. Verified on hardware.
+
+### Fixed
+- **"Today" ignored manual runs.** The counter behind it is the engine's automation-only budget, so
+  a manual button dose left it reading 0 and looked broken. The display now shows pump-seconds from
+  every source (`zn_pump_today_all_s()`), with the automation share alongside; the daily safety
+  budget still meters automation alone, so manual doses cannot eat the allowance that scheduled
+  watering depends on.
+
 ## [2.0.0] — 2026-07-28
 
 Modular architecture: a shared core plus peripheral modules compiled in per-board, and **board

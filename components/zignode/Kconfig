@@ -335,6 +335,16 @@ menu "ZigNode"
             each with an icon, plus a live seconds+milliseconds clock pinned to the bottom row.
             Needs a board with an I2C OLED (Seeed XIAO Expansion Base).
 
+    config ZIGNODE_OLED_FLIP
+        bool "Rotate the OLED 180 degrees by default"
+        depends on ZIGNODE_ENABLE_OLED
+        default n
+        help
+            Whether the display starts upside-down. Which way up the board ends up depends on how
+            the Expansion Base is mounted, so this is only the DEFAULT: the runtime setting in the
+            web panel is persisted in NVS and overrides it, so a rebuild never silently undoes a
+            flip the user chose.
+
     config ZIGNODE_OLED_PAGE_SECONDS
         int "Seconds to show each OLED page before turning to the next"
         depends on ZIGNODE_ENABLE_OLED

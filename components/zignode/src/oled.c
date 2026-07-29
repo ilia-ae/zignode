@@ -21,9 +21,14 @@
 #include "pump_control.h"
 #include "watering_engine.h"
 #include "zigbee_device.h"
+#include "oled.h"
 #include "sys_health.h"
 #include "time_source.h"
 #include "event_log.h"
+#include "nvs.h"
+
+#define OLED_NVS_NS       "plantpump"   /* shared app namespace — see nvs_store.c on the name */
+#define OLED_NVS_KEY_FLIP "oled_flip"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include <string.h>
@@ -427,10 +432,47 @@ static void oled_on_event(const zn_event_t *ev)
     render();
 }
 
+/* Orientation is applied separately (see apply_flip), so it is left out of this sequence. */
 static const uint8_t INIT[] = {
     0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
-    0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF,
+    0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF,
 };
+
+/* 180 degrees on an SSD1306 is TWO commands, not one: segment remap mirrors the columns and the
+ * COM scan direction mirrors the rows. Doing only one of them gives a mirror image rather than a
+ * rotation — a classic way to end up with readable-but-backwards text. */
+#define OLED_SEG_NORMAL  0xA1   /* column 127 -> SEG0 */
+#define OLED_SEG_FLIP    0xA0
+#define OLED_COM_NORMAL  0xC8   /* remapped scan: COM[N-1] -> COM0 */
+#define OLED_COM_FLIP    0xC0
+
+static bool s_flip;
+
+static void apply_flip(void)
+{
+    cmd(s_flip ? OLED_SEG_FLIP : OLED_SEG_NORMAL);
+    cmd(s_flip ? OLED_COM_FLIP : OLED_COM_NORMAL);
+}
+
+bool zn_oled_present(void) { return s_dev != NULL; }
+bool zn_oled_flipped(void) { return s_flip; }
+
+esp_err_t zn_oled_set_flip(bool flipped)
+{
+    if (!s_dev) return ESP_ERR_NOT_SUPPORTED;
+    s_flip = flipped;
+    apply_flip();
+    render();                                    /* redraw so it is visible without a reboot */
+
+    nvs_handle_t h;
+    if (nvs_open(OLED_NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, OLED_NVS_KEY_FLIP, flipped ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "display %s", flipped ? "flipped 180" : "normal orientation");
+    return ESP_OK;
+}
 
 static esp_err_t oled_init(void)
 {
@@ -444,7 +486,24 @@ static esp_err_t oled_init(void)
     esp_err_t e = i2c_master_bus_add_device(bus, &dc, &s_dev);
     if (e != ESP_OK) { ESP_LOGW(TAG, "SSD1306 not reachable: %s", esp_err_to_name(e)); s_dev = NULL; return e; }
 
+    /* Kconfig supplies the default for a known enclosure; NVS overrides it once the user has
+     * flipped it themselves, so a build default never silently undoes their choice. */
+    /* A Kconfig bool set to 'n' is NOT defined as 0 — it is not defined at all, so it can only be
+     * tested by the preprocessor, never read straight into a C expression. */
+#if CONFIG_ZIGNODE_OLED_FLIP
+    s_flip = true;
+#else
+    s_flip = false;
+#endif
+    nvs_handle_t nh;
+    if (nvs_open(OLED_NVS_NS, NVS_READONLY, &nh) == ESP_OK) {
+        uint8_t v;
+        if (nvs_get_u8(nh, OLED_NVS_KEY_FLIP, &v) == ESP_OK) s_flip = (v != 0);
+        nvs_close(nh);
+    }
+
     for (size_t i = 0; i < sizeof(INIT); i++) cmd(INIT[i]);
+    apply_flip();
     render();                                            /* first frame */
 
     const esp_timer_create_args_t a = { .callback = tick, .name = "oled" };
@@ -455,5 +514,13 @@ static esp_err_t oled_init(void)
 }
 
 const zn_module_t zn_mod_oled = { .name = "oled", .init = oled_init, .on_event = oled_on_event };
+
+#else  /* no display compiled in — the callers stay unconditional */
+
+#include "oled.h"
+
+bool      zn_oled_present(void)          { return false; }
+bool      zn_oled_flipped(void)          { return false; }
+esp_err_t zn_oled_set_flip(bool flipped) { (void)flipped; return ESP_ERR_NOT_SUPPORTED; }
 
 #endif /* CONFIG_ZIGNODE_ENABLE_OLED && BOARD_HAS_OLED */

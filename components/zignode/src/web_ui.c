@@ -42,6 +42,7 @@ static const char *TAG = "web";
 #include "time_source.h"
 #include "board.h"
 #include "sys_health.h"
+#include "oled.h"
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "zigbee_device.h"
@@ -206,7 +207,7 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"wifi_bssid\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"wifi_phy\":\"%s\","
         "\"ip\":\"%u.%u.%u.%u\",\"gw\":\"" IPSTR "\",\"mask\":\"" IPSTR "\",\"mdns\":\"%s\","
         "\"wifi_up_s\":%lu,\"wifi_connects\":%lu,\"wifi_drops\":%lu,\"window_left\":%u,"
-        "\"antenna_ext\":%d,\"web_autostart\":%d,"
+        "\"antenna_ext\":%d,\"web_autostart\":%d,\"oled\":%d,\"oled_flip\":%d,"
         "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_min\":%lu,\"ping_max\":%lu,"
         "\"ping_avg\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
         "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\",\"utc_offset\":%ld,"
@@ -247,6 +248,7 @@ static esp_err_t h_status(httpd_req_t *req)
         (unsigned long)upl, (unsigned long)conns, (unsigned long)drops,
         (unsigned)zn_wifi_remaining_min(),
         zn_board_antenna_external() ? 1 : 0, zn_web_autostart() ? 1 : 0,
+        zn_oled_present() ? 1 : 0, zn_oled_flipped() ? 1 : 0,
         ptarget, (unsigned long)prtt, (unsigned long)rmin, (unsigned long)rmax,
         (unsigned long)ravg, (unsigned long)psent, (unsigned long)plost,
         (int)zn_time_source(),
@@ -336,6 +338,21 @@ static esp_err_t h_antenna(httpd_req_t *req)
         return httpd_resp_sendstr(req, esp_err_to_name(e));
     }
     return httpd_resp_sendstr(req, ext ? "external antenna (u.FL)" : "on-board ceramic antenna");
+}
+
+static esp_err_t h_display(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    char body[64];
+    if (read_body(req, body, sizeof(body)) < 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+    const bool flip = json_int(body, "flip", 0) != 0;
+    esp_err_t e = zn_oled_set_flip(flip);
+    if (e != ESP_OK) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, e == ESP_ERR_NOT_SUPPORTED ? "no display on this board"
+                                                                  : esp_err_to_name(e));
+    }
+    return httpd_resp_sendstr(req, flip ? "display rotated 180" : "display upright");
 }
 
 static esp_err_t h_reboot(httpd_req_t *req)
@@ -635,6 +652,7 @@ esp_err_t zn_web_start(void)
         {.uri = "/api/run",     .method = HTTP_POST, .handler = h_run},
         {.uri = "/api/reboot",  .method = HTTP_POST, .handler = h_reboot},
         {.uri = "/api/antenna", .method = HTTP_POST, .handler = h_antenna},
+        {.uri = "/api/display", .method = HTTP_POST, .handler = h_display},
         {.uri = "/api/web",     .method = HTTP_POST, .handler = h_web},
         {.uri = "/api/rules",   .method = HTTP_GET,  .handler = h_rules},
         {.uri = "/api/rule",    .method = HTTP_POST, .handler = h_rule_put},
