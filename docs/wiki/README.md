@@ -10,9 +10,10 @@ tools/publish_wiki.sh
 
 ## Why they are here and not only there
 
-**The immediate reason:** GitHub does not offer wikis on **private** repositories below the Pro plan.
-Worth knowing how that fails, because it does not look like a plan limit — the API **accepts**
-`PATCH /repos/{owner}/{repo}` with `has_wiki=true` and simply leaves the value `false`:
+**Historically:** while this repository was private, GitHub would not offer a wiki at all — they need
+Pro or above for private repos. Worth recording how that failed, because it does not look like a plan
+limit: the API **accepts** `PATCH /repos/{owner}/{repo}` with `has_wiki=true` and simply leaves the
+value `false`.
 
 ```console
 $ gh api -X PATCH repos/OWNER/zignode -F has_wiki=true --jq .has_wiki
@@ -23,6 +24,12 @@ remote: Repository not found.
 
 No error, no mention of plans. Exactly the shape of silent failure this project keeps running into,
 so it is written down rather than rediscovered.
+
+Going public flipped `has_wiki` to `true` on its own. One catch remains, and it is not a plan limit:
+an enabled but **empty** wiki has no git repository yet, and neither a push nor the REST API can
+create one (`GET /repos/{owner}/{repo}/wiki` is 404 by design). That takes one save in the browser,
+once ever — open the repo's Wiki tab, create any first page, then `tools/publish_wiki.sh` overwrites
+it with these files and every sync after that is automatic.
 
 **The reason to keep doing it anyway,** even once the wiki works: pages in the repo are reviewed in the
 same pull request as the code they describe, and cannot quietly drift from it. A wiki is a separate

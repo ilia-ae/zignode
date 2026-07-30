@@ -7,7 +7,10 @@
 # is accepted and the value stays false, which is indistinguishable from a failed call until you
 # check. See docs/wiki/README.md.
 #
-# So this script is written to be run LATER, unchanged, the moment the wiki becomes available.
+# Making the repository public flips has_wiki to true by itself, since wikis ARE available on public
+# repos at every plan level. The remaining catch is that an enabled-but-empty wiki still has no git
+# repository, and neither a push nor the REST API can create one — that takes one save in the browser,
+# once ever. The script says so rather than surfacing git's "Repository not found".
 #
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Ilia Arestov <code@ilia.ae>
@@ -50,14 +53,25 @@ fi
 
 echo "--- cloning $slug.wiki ---"
 if ! git clone --quiet "https://github.com/$slug.wiki.git" "$work" 2>/dev/null; then
-    # A wiki that is enabled but has never had a page has no repository to clone yet. Creating one
-    # locally and pushing is enough to initialise it — no need to hand-write a first page in the
-    # browser, which is the usual advice.
-    echo "--- no wiki repository yet; initialising one ---"
-    mkdir -p "$work"
-    git -C "$work" init --quiet
-    git -C "$work" remote add origin "https://github.com/$slug.wiki.git"
-    git -C "$work" checkout --quiet -b master        # GitHub wikis are still master-based
+    # An enabled wiki that has never had a page has NO git repository yet, and it cannot be created
+    # from here. Pushing to it was tried and refused ("Repository not found"), and there is no REST
+    # API for wiki content either — GET /repos/{owner}/{repo}/wiki is 404 by design. The repository
+    # is materialised only by saving a page in the browser, once.
+    rm -rf "$work"
+    cat <<EOF
+The wiki is enabled on $slug but has no repository yet, and nothing here can create it:
+
+  * pushing to $slug.wiki.git is refused until the wiki exists
+  * the REST API does not expose wiki content at all
+
+ONE manual step, once ever:
+
+  1. open  https://github.com/$slug/wiki
+  2. click "Create the first page", type anything, Save
+
+Then re-run this script — it overwrites whatever that page contained with docs/wiki/.
+EOF
+    exit 2
 fi
 
 cp "$src"/*.md "$work/"
