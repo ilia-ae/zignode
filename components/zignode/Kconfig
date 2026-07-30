@@ -357,6 +357,218 @@ menu "ZigNode"
 
             The Pump page is pinned while the pump runs either way.
 
+    # ---- Second port (D6/D7 on a XIAO) ----
+    # These pins go to a header, so what they are depends on what gets plugged in — a config
+    # choice rather than a fixed function. Note D6/D7 are the default UART pins, which is why
+    # "uart" is a first-class option rather than an afterthought.
+    choice ZIGNODE_PORT2_MODE
+        prompt "Second port (D6/D7) role"
+        default ZIGNODE_PORT2_NONE
+        config ZIGNODE_PORT2_NONE
+            bool "Unused"
+        config ZIGNODE_PORT2_I2C
+            bool "I2C (second bus — NOT possible on the ESP32-C6, see help)"
+            help
+                Only selectable where the chip has a spare I2C controller. The ESP32-C6 does NOT:
+                SOC_HP_I2C_NUM is 1 and the shared bus already uses it. The second controller
+                counted by SOC_I2C_NUM is the LP one, wired only to GPIO0-7, so it cannot reach
+                D6/D7 either.
+
+                I2C is multi-drop — put add-on units on the SHARED bus instead. Five devices
+                (OLED 0x3c, Scroll 0x40, RTC 0x51, BME688 0x77 and one more) coexist there fine;
+                that is what a bus is for. Only distinct addresses matter.
+        config ZIGNODE_PORT2_UART
+            bool "UART (serial peripheral)"
+            help
+                D6/D7 are the chip's default UART pins, so a serial peripheral needs no
+                remapping. The Unit ASR below is the driver that uses this today.
+
+                Note this makes zn_i2c_bus2() return NULL: anything that probes the second port
+                for I2C (the Unit Scroll) falls back to the shared bus, which is where a
+                multi-drop device belongs anyway.
+    endchoice
+
+    config ZIGNODE_PORT2_SCL_GPIO
+        int "Port 2 SCL GPIO"
+        depends on ZIGNODE_PORT2_I2C
+        default 16
+        help
+            D6 on a Seeed XIAO ESP32-C6 is GPIO16.
+
+    config ZIGNODE_PORT2_SDA_GPIO
+        int "Port 2 SDA GPIO"
+        depends on ZIGNODE_PORT2_I2C
+        default 17
+        help
+            D7 on a Seeed XIAO ESP32-C6 is GPIO17.
+
+    config ZIGNODE_PORT2_UART_TX_GPIO
+        int "Port 2 UART TX GPIO"
+        depends on ZIGNODE_PORT2_UART
+        default 16
+        help
+            D6 on a Seeed XIAO ESP32-C6 is GPIO16. This pin DRIVES the peripheral: it goes to the
+            unit's RECEIVE input, the YELLOW wire on an M5Stack Grove cable.
+
+            DO NOT try to derive this from the labels — they contradict each other. The Unit ASR's
+            pinout table calls the yellow wire "UART_RX", named from the UNIT's side, while that
+            same table is headed "PORT.C", a convention in which M5Stack names pins from the CORE's
+            side. Whichever you read, the other says the opposite.
+
+            Which is why this is a SETTING and not a fact: TX/RX go through the GPIO matrix, so
+            either pin can be either role, and the only thing that matters is that this agrees with
+            your cable. Both orientations were tested on hardware and both work. If the unit is
+            silent, SWAP THIS WITH THE RX OPTION and rebuild — that is the whole fix for a cable
+            plugged the other way round, and it is cheaper than doubting the hardware.
+
+            Getting it wrong is silent: both ends are push-pull CMOS, so nothing is damaged and
+            nothing is reported, there is simply no traffic — indistinguishable from a dead unit.
+            ZIGNODE_ASR_BOOT_PROBE exists to tell those apart.
+    config ZIGNODE_PORT2_UART_RX_GPIO
+        int "Port 2 UART RX GPIO"
+        depends on ZIGNODE_PORT2_UART
+        default 17
+        help
+            D7 is GPIO17. This pin listens, so it takes the unit's TRANSMIT output — the WHITE
+            wire. See the TX option above: if there is no traffic, swap the two values.
+    config ZIGNODE_PORT2_UART_BAUD
+        int "Port 2 UART baud rate"
+        depends on ZIGNODE_PORT2_UART
+        range 1200 921600
+        default 115200
+        help
+            The Unit ASR is fixed at 115200 8N1 and cannot be reconfigured; enabling it at any
+            other rate raises a build warning rather than leaving a unit that looks dead.
+
+    config ZIGNODE_ENABLE_ASR
+        bool "Enable the M5Stack Unit ASR (U194) offline speech recognition"
+        depends on ZIGNODE_PORT2_UART
+        default n
+        help
+            A CI-03T module with its own microphone, echo cancellation and speaker, plugged into
+            the second port as UART. It recognises 42 built-in English words entirely offline —
+            no network, no cloud, nothing leaves the device — and pushes a 5-byte frame for each.
+            There is no handshake and nothing to configure: it starts talking at power-up.
+
+            Say the wake word ("Hi, M five") and then, inside the window below:
+              turn on / start / open                   water for the dose time
+              one .. nine                              water for that many dose steps
+              turn off / stop / close / pause / zero   stop now
+              ok                                       log a status line, show the Pump page
+
+            None of the 42 is a word for water, pump or fan — the only appliance nouns in the set
+            are the lights — so the generic operation words drive the pump. Adding a real "water"
+            command means regenerating the module's firmware with M5Stack/Chipintelli's Smart Pi
+            tool and reflashing it; a guessed command ID will simply never fire.
+
+            The unit needs 5V (250 mA peak while the speaker is driven) but its logic is 3V3
+            straight off the connector, so no level shifter. See the TX/RX pins above for which
+            wire is which — that is the part that is easy to get backwards.
+
+    config ZIGNODE_ASR_DOSE_S
+        int "Seconds a voice-started run lasts"
+        depends on ZIGNODE_ENABLE_ASR
+        range 1 600
+        default 10
+        help
+            Voice never latches the pump ON, only ever starts a timed run. The protocol carries
+            no checksum, so one flipped bit turns a valid frame into a different valid frame:
+            a word misheard across the room waters for this long and then stops itself, instead
+            of running until the max-runtime watchdog notices.
+
+            Still clamped by the pump's own max-runtime cap, which remains the hard limit.
+
+    config ZIGNODE_ASR_NUMBER_STEP_S
+        int "Seconds per spoken number"
+        depends on ZIGNODE_ENABLE_ASR
+        range 1 120
+        default 5
+        help
+            "five" waters for five times this. Also clamped by the max-runtime cap, so a generous
+            step cannot be talked past the safety limit.
+
+    config ZIGNODE_ASR_WAKE_WINDOW_S
+        int "Seconds after the wake word that pump commands are accepted (0 = no window)"
+        depends on ZIGNODE_ENABLE_ASR
+        range 0 300
+        default 15
+        help
+            The unit already needs its keyword before it reports anything, so this is a second
+            lock on the same door: with no checksum on the link, a corrupted byte pair that
+            happens to frame as "turn on" still cannot reach the pump unless somebody woke the
+            unit first. Stop commands are never gated — refusing to stop is not a safety feature.
+
+    config ZIGNODE_ASR_BOOT_PROBE
+        bool "Prove the wiring at boot with the factory command"
+        depends on ZIGNODE_ENABLE_ASR
+        default y
+        help
+            Sends AA 55 FE 55 AA once at startup. The unit answers with a spoken greeting AND an
+            echo of the frame, and having both halves is what tells the two wiring mistakes
+            apart: no greeting means our TX never reaches it, a greeting with no echo means its
+            TX never comes back. Costs one short announcement per boot.
+
+    choice ZIGNODE_ASR_VOLUME
+        prompt "Speaker volume to request at boot"
+        depends on ZIGNODE_ENABLE_ASR
+        default ZIGNODE_ASR_VOL_MIN
+        help
+            The unit announces every recognition through its own speaker, which at the factory
+            setting is loud for something sitting on a desk. "minimum volume" (0x44) is one of its
+            42 built-in words, so SAYING it always works.
+
+            Sending that same id over the wire is best-effort: M5 documents exactly one host->unit
+            command (0xFE, the factory probe) and says nothing about the other 41, so whether the
+            unit acts on a volume id it receives rather than hears is UNDOCUMENTED. It costs one
+            5-byte write at startup and the failure mode is simply that nothing changes — verify by
+            ear, and if it does nothing, say the words instead.
+
+            Sent on every boot rather than once because whether the unit persists volume across a
+            power cycle is equally undocumented.
+
+        config ZIGNODE_ASR_VOL_NONE
+            bool "leave it alone"
+        config ZIGNODE_ASR_VOL_MIN
+            bool "minimum (0x44)"
+        config ZIGNODE_ASR_VOL_MED
+            bool "medium (0x43)"
+        config ZIGNODE_ASR_VOL_MAX
+            bool "maximum (0x42)"
+    endchoice
+
+    config ZIGNODE_ASR_HEXDUMP
+        bool "Log every byte received from the unit"
+        depends on ZIGNODE_ENABLE_ASR
+        default n
+        help
+            Raw hex at INFO, logged before any framing is applied. For the first bring-up of a
+            unit, where the question is "is it saying anything at all" and a wrong framing
+            constant looks exactly like dead hardware. Noisy; leave off in normal use.
+
+    config ZIGNODE_ENABLE_ENVPRO
+        bool "Enable the M5Stack Unit ENV Pro (U169, BME688)"
+        default n
+        help
+            Temperature, humidity, pressure and gas resistance over I2C at 0x77, on the same bus
+            as the OLED. Uses Bosch's own BSD-3-Clause sensor API (src/vendor/bme68x) rather than
+            reimplementing the calibration maths.
+
+            The chip reports gas RESISTANCE, not gases. IAQ / eCO2 / bVOC are derived from it by
+            src/iaq.c (MIT, tracks a clean-air baseline), because Bosch's BSEC has no ESP32-C6
+            build and a licence this repo cannot take. They are ESTIMATES and carry an accuracy
+            flag — eCO2 in particular is inferred from VOC load, since no MOX film can see CO2 at
+            all. Read them as a trend for this one room, not as a calibrated meter: acting on the
+            absolute number, such as ventilating on a stated ppm, is reading them wrong.
+
+    config ZIGNODE_ENVPRO_INTERVAL_S
+        int "Seconds between ENV Pro measurements"
+        depends on ZIGNODE_ENABLE_ENVPRO
+        range 5 3600
+        default 30
+        help
+            Forced-mode sampling: the sensor sleeps in between, so this also decides how often the
+            gas heater runs (320 C for 150 ms each time). Do not set it low without reason.
+
     config ZIGNODE_ENABLE_SCROLL
         bool "Enable the M5Stack Unit Scroll (U186) encoder"
         depends on ZIGNODE_ENABLE_OLED
@@ -368,15 +580,28 @@ menu "ZigNode"
             Turning it pages the display, pressing it returns to the Pump page, and its LED
             mirrors the pump so the unit doubles as a status light.
 
-    config ZIGNODE_SCROLL_COUNTS_PER_STEP
-        int "Encoder counts per page turn"
+    config ZIGNODE_SCROLL_INVERT
+        bool "Invert the wheel direction"
         depends on ZIGNODE_ENABLE_SCROLL
-        range 1 24
-        default 4
+        default y
         help
-            The EC10E gives 12 pulses per revolution, but whether the unit's firmware reports one
-            count per detent or per pulse is not documented — so this is tunable rather than
-            assumed. Raise it if one click jumps several pages, lower it if the wheel feels heavy.
+            Which way the unit calls "positive" depends on how the wheel is physically mounted,
+            so this is a setting rather than an assumption. Default matches turning DOWN moving
+            right (next page) and UP moving left.
+
+    config ZIGNODE_SCROLL_COUNTS_PER_STEP
+        int "Encoder counts per page turn (0 = one page per detent)"
+        depends on ZIGNODE_ENABLE_SCROLL
+        range 0 24
+        default 0
+        help
+            0 means "one page per click", worked out WITHOUT needing to know how many counts a
+            detent produces: the wheel is polled every 60 ms and a single click lands inside one
+            sample, so "there was movement this sample" is exactly one step. Spinning fast then
+            pages at most once per poll, which reads as smooth instead of flying past everything.
+
+            Set a positive number to require that many counts per page instead — coarser, and
+            useful only if a detent turns out to span several polls.
 
     config ZIGNODE_OLED_PAGE_SECONDS
         int "Seconds to show each OLED page before turning to the next"

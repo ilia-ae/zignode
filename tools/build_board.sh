@@ -51,9 +51,16 @@ build_one() {
     # SDKCONFIG_DEFAULTS seeds sdkconfig only when it does NOT exist yet; afterwards the generated
     # file is treated as the user's own and defaults are never re-applied. So an edited layer looks
     # silently ignored. Regenerate when any layer is newer than the config it produced.
+    #
+    # Kconfig itself is in that list, and it is not there for symmetry. A NEW option's `default` is
+    # only consulted while a config is being generated, so adding one to Kconfig and rebuilding
+    # leaves it absent from sdkconfig entirely — the code guarded by it compiles away and the feature
+    # is simply missing, with no warning anywhere. That was found the slow way: a new choice took
+    # effect only after an unrelated defaults file happened to be touched.
     if [ -f "$root/$bd/sdkconfig" ]; then
         for f in sdkconfig.defaults "boards/$board.defaults" \
-                 ${variant:+"variants/$variant.defaults"} ${site:+"$site"}; do
+                 ${variant:+"variants/$variant.defaults"} ${site:+"$site"} \
+                 components/zignode/Kconfig; do
             [ -f "$f" ] || continue
             if [ "$f" -nt "$root/$bd/sdkconfig" ]; then
                 echo "--- $f changed -> regenerating $bd/sdkconfig ---"

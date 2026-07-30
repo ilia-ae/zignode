@@ -8,6 +8,11 @@ a script or CI and it cannot reset the board out from under you.
 
     tools/serial_read.py                       # auto-detect the port, read 20 s
     tools/serial_read.py /dev/cu.usbmodem2101 45
+    tools/serial_read.py /dev/cu.usbmodem2101 45 --reset   # reboot first, to capture the boot log
+
+`--reset` is opt-in for exactly the reason above: it drives the same lines that can strand the chip
+in DOWNLOAD mode, so it uses esptool's USB-JTAG-Serial sequence, which passes through the pin states
+in the order that leaves IO0 high (run mode) rather than low (download mode).
 
 SPDX-License-Identifier: MIT
 Copyright (c) 2026 Ilia Arestov <code@ilia.ae>
@@ -31,12 +36,37 @@ def find_port() -> str:
     return ports[0]
 
 
+def reset(port: str) -> None:
+    """Reboot into the APPLICATION, not the ROM downloader.
+
+    Delegated to esptool rather than driving DTR/RTS here. On the C6's native USB-Serial-JTAG those
+    lines map to IO0/EN and the ORDER of the intermediate states decides whether the chip comes up
+    running or sits mute in download mode — hand-rolling that sequence was tried, and it stranded
+    the board. esptool already owns the per-chip variants of this dance; --after hard_reset ends
+    with the chip running the app.
+    """
+    import subprocess
+    subprocess.run([sys.executable, "-m", "esptool", "-p", port, "--after", "hard_reset",
+                    "flash_id"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.1)
+
+
 def main() -> int:
-    port = sys.argv[1] if len(sys.argv) > 1 else find_port()
-    secs = float(sys.argv[2]) if len(sys.argv) > 2 else 20.0
+    argv = [a for a in sys.argv[1:] if a != "--reset"]
+    do_reset = "--reset" in sys.argv
+
+    port = argv[0] if len(argv) > 0 else find_port()
+    secs = float(argv[1]) if len(argv) > 1 else 20.0
+
+    if do_reset:
+        try:
+            reset(port)
+        except (serial.SerialException, OSError) as e:
+            print(f"--- reset failed ({e}); capturing anyway ---", flush=True)
 
     deadline = time.time() + secs
-    print(f"--- reading {port} for {secs:g}s (read-only, no reset) ---", flush=True)
+    print(f"--- reading {port} for {secs:g}s "
+          f"({'reset first' if do_reset else 'read-only, no reset'}) ---", flush=True)
 
     while time.time() < deadline:
         try:

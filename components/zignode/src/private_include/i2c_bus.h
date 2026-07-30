@@ -14,3 +14,8 @@
 #include "driver/i2c_master.h"
 
 i2c_master_bus_handle_t zn_i2c_bus(void);
+
+/* The SECOND port (D6/D7 on a XIAO) when it is configured as I2C — see ZIGNODE_PORT2_MODE.
+ * Returns NULL when the port is unused or set to UART, so callers need no conditional
+ * compilation of their own. */
+i2c_master_bus_handle_t zn_i2c_bus2(void);

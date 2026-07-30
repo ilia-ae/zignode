@@ -148,8 +148,9 @@ static void button_task(void *arg)
             /* single short press -> TOGGLE the pump on/off (persistent state, not a timed
              * pulse): each press flips the relay and it holds. zn_pump_set() fires the state
              * callback -> RGB cyan/idle + Zigbee report, so HA and the LED track it live.
-             * The max-runtime safety cap still auto-stops a forgotten ON, and min-off /
-             * dry-run guards inside zn_pump_set() still apply. */
+             * The max-runtime safety cap still auto-stops a forgotten ON and the dry-run gate
+             * inside zn_pump_set() still refuses; the min-off cooldown does not, by design — it
+             * throttles the engine, not a finger. */
             bool on = !zn_pump_is_on();
             ESP_LOGI(TAG, "short-press -> pump %s", on ? "ON" : "OFF");
             zn_pump_set(on);

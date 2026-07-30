@@ -129,6 +129,208 @@ CONFIG_ZIGNODE_PIN_RELAY_GPIO=16         # move the active-LOW pump pin
 The overrides (`-1` = use the board default) are honoured in `board.c`. Pick free, non-strapping
 GPIOs and rewire the pump accordingly.
 
+## Why a second I2C bus on D6/D7 does not work (ESP32-C6)
+
+Putting an add-on unit on D6/D7 as its own I2C bus fails with `ESP_ERR_NOT_FOUND`, and no amount of
+config fixes it — it is a property of the chip:
+
+```
+SOC_I2C_NUM     2      # HP + LP, which reads like "two buses" and is not
+SOC_HP_I2C_NUM  1      # <- the actual number of ordinary I2C controllers
+```
+
+The one HP controller is already the shared bus (SDA22/SCL23). The second entry is the **LP** I2C
+peripheral, which is hard-wired to the LP pads (**GPIO0–GPIO7**) and physically cannot reach
+D6 = GPIO16 / D7 = GPIO17.
+
+**Put the unit on the shared bus instead.** I2C is a multi-drop bus — that is the entire point of
+it. Five devices sit on it happily here, because their addresses differ:
+
+| addr | device |
+|------|--------|
+| 0x3c | SSD1306 OLED |
+| 0x40 | Unit Scroll (U186) |
+| 0x51 | PCF8563 RTC |
+| 0x77 | BME688 (Unit ENV Pro, U169) |
+
+Only an **address collision** would be a real conflict, and none of these collide. The Scroll driver
+probes both buses at boot (`scroll.c: attach()`), so moving the cable back to D4/D5 is enough — no
+rebuild, no config change.
+
+If D6/D7 must carry something, use them as **UART** (`ZIGNODE_PORT2_MODE`), which is what those pins
+are natively good for.
+
+## Air quality from the BME688 (Unit ENV Pro, U169)
+
+The BME688 is sold as an IAQ / eCO₂ / VOC sensor and it is one — but **none of those are registers**.
+Bosch's own sensor API (vendored under `src/vendor/bme68x/`, BSD-3) returns exactly four quantities:
+temperature, pressure, humidity and **gas resistance**. The indices are computed from that
+resistance; the marketing describes sensor + software together.
+
+Two ways to get the indices, and this project ships the first:
+
+1. **`src/iaq.c` (default, MIT).** Tracks a clean-air baseline and scores the reading against it on
+   a log scale, with a humidity correction. Reports `accuracy` on BSEC's 0–3 scale so a value that
+   has not earned trust yet is labelled rather than hidden, and persists the baseline in NVS so a
+   reboot does not restart the burn-in. Good for relative changes in a room; not calibrated against
+   a reference instrument, and eCO₂ is *inferred from VOC load* — a MOX film cannot detect CO₂.
+
+2. **Bosch BSEC (opt-in, not bundled).** The calibrated implementation. It is a closed pre-compiled
+   blob under a clickthrough licence, so it cannot ship inside an MIT repository — you download it
+   yourself. There is **no ESP32-C6 archive**, but the **ESP32-C3 one links and runs**: both are
+   soft-float RISC-V (`rv32imac` / `rv32imc`, ABI `ilp32`). This is also why BSEC does *not* work on
+   the ESP32-P4, which has an FPU and uses `ilp32f`.
+
+## Offline voice control (M5Stack Unit ASR, U194) on D6/D7 as UART
+
+A CI-03T module with its own microphone and speaker. It recognises 42 built-in English words
+**entirely on the unit** — no network, no cloud, nothing leaves the device — and pushes one frame per
+recognition. There is no handshake and nothing to configure: it starts talking at power-up.
+
+```
+CONFIG_ZIGNODE_PORT2_UART=y
+CONFIG_ZIGNODE_ENABLE_ASR=y
+```
+
+### Wiring: there is no correct orientation, only a matching one
+
+Do not trust the labels — they contradict each other. The unit's pinout table calls the yellow wire
+`UART_RX`, named from the *unit's* side, while that same table is headed **PORT.C**, a convention in
+which M5Stack names pins from the *core's* side. Whichever one you read, the other says the opposite.
+
+So do not try to derive it. **TX/RX assignment on an ESP32 goes through the GPIO matrix — either pin
+can be either role** — which means this is a config value that has to match your cable, not a fact to
+look up. Both orientations were tested on hardware and both work once the config agrees:
+
+```
+CONFIG_ZIGNODE_PORT2_UART_TX_GPIO=16     # D6 drives the unit
+CONFIG_ZIGNODE_PORT2_UART_RX_GPIO=17     # D7 listens
+```
+…and swapping those two values is the entire fix for a cable plugged the other way round. Do that
+before suspecting the hardware.
+
+The reason it needs saying at all is that getting it backwards is **silent**. Both ends are push-pull
+CMOS: nothing is damaged, nothing is reported, no bytes arrive — indistinguishable from a dead unit.
+That is what `ZIGNODE_ASR_BOOT_PROBE` (on by default) is for. It sends `AA 55 FE 55 AA` at startup,
+and because the unit answers both audibly *and* with an echo, the two failures separate cleanly:
+
+| symptom | meaning |
+|---------|---------|
+| spoken greeting **and** `factory-command echo` in the log | both directions good |
+| greeting, no echo | its TX does not reach our RX |
+| no greeting at all | our TX does not reach the unit |
+| neither, ever | not powered — check it is on **5V**, not 3V3 |
+
+Power must be **5V** (≈250 mA peak while the speaker is driven); the logic is **3V3** straight off the
+connector, so no level shifter, and do not back-feed 3V3 into the 5V pin.
+
+### The speaker is loud
+
+The unit announces every recognition. `ZIGNODE_ASR_VOLUME` requests a level at each boot (minimum by
+default) — but note that sending a volume id over the wire is **undocumented**: M5 documents exactly
+one host→unit command (`0xFE`), so this is best-effort and its failure mode is that nothing changes.
+Verify by ear. The reliable route is to **say** `"minimum volume"`, which is one of the 42 built-ins,
+and it is printed on the device's own **Say** page for that reason.
+
+It is sent on every boot because whether the unit remembers volume across a power cycle is equally
+undocumented.
+
+### Protocol
+
+`AA 55 <id> 55 AA` — 5 bytes, no checksum. M5Stack's own library reads five bytes blindly and drops
+mismatches without re-scanning for the preamble, so a single lost byte wedges it; `src/asr.c`
+implements a real resynchronising scan instead and accepts the 6-byte variant some firmware emits.
+
+Note this framing is **M5Stack's custom firmware** layered on the CI-03T, not the chip's stock
+protocol (which uses a different `A8…8A` scheme). Reflashing the module with a non-M5Stack image
+loses it entirely.
+
+### Commands, and what is deliberately missing
+
+Say the wake word (**"Hi, M five"**), then within `ZIGNODE_ASR_WAKE_WINDOW_S`:
+
+| spoken | effect |
+|--------|--------|
+| turn on / start / open | water for `ZIGNODE_ASR_DOSE_S` |
+| one … nine | water for *n* × `ZIGNODE_ASR_NUMBER_STEP_S` |
+| turn off / stop / close / pause / zero | stop now (**never gated** — refusing to stop is not a safety feature) |
+| ok | log a status line, show the Pump page |
+
+**None of the 42 built-ins is a word for water, pump or plant** — the only appliance nouns in the set
+are the lights — so the generic operation words drive the pump. A real "water the plants" command
+means regenerating the module's firmware with Chipintelli's Smart Pi tool and reflashing it; a
+guessed command ID simply never fires.
+
+### Why voice never latches the pump ON
+
+Speech is the least reliable input this device has, and the link has **no checksum**, so one flipped
+bit turns a valid frame into a *different valid frame*. Voice therefore only ever starts a **timed**
+run — it never calls the untimed `zn_pump_set(true)` — and that run is still clamped by the pump's
+own max-runtime cap, which remains the hard limit. A word misheard across the room waters for the
+dose time and stops itself.
+
+The wake window is a second lock on the same door: a corrupted byte pair that happens to frame as
+"turn on" cannot reach the pump unless somebody woke the unit first. Repeats of the same id inside
+750 ms are suppressed, and a repeated command does **not** re-arm the runtime cap.
+
+## The display, the wheel, and what a press does
+
+Pages are driven by the **Unit Scroll** wheel (one detent = one page); auto-paging is off by default,
+because a screen that advances on a timer is a nuisance once there is a wheel. Which pages exist
+depends on what is compiled in:
+
+| page | shows | short press does |
+|------|-------|------------------|
+| Pump | state, live run timer, today's total | 10 s dose, or stop if running |
+| Zigbee | link, PAN, parent | — (rejoin needs an API that does not exist yet) |
+| Wi-Fi | IP, RSSI, PHY, window left | cycles **window → held open → off** |
+| Climate | temperature, humidity, pressure, gas resistance | — |
+| Air | IAQ, confidence, eCO₂, bVOC | — (baseline reset needs an API that does not exist yet) |
+| Voice | unit state, wake window, counters, **last 3 words heard** | re-run the wiring probe |
+| Say | **the phrases this firmware acts on** | — |
+| System | heap, CPU, temperature, uptime | — |
+| Clock | date, source, drift, zone | ask the coordinator for the time |
+
+Wheel button: **short** = the current page's action, **double** = jump to Pump, **long** = flip the
+display 180°. A press that has nothing to do still says so on screen — an unacknowledged press is
+indistinguishable from a broken one.
+
+**Voice and Say are two pages on purpose.** They answer different questions and a 21-character line
+cannot serve both: *did it hear me* versus *what am I allowed to say*. The second matters more here
+than anywhere else in the UI, because a microphone offers no menu — and since none of the unit's 42
+words is a word for water or plants, the phrases that work are not the ones anybody would guess.
+
+The **Voice** page separates three states that a boolean would collapse, and the distinction is the
+whole diagnosis:
+
+| line | meaning |
+|------|---------|
+| `unit  listening` | frames are arriving and framing correctly |
+| `unit  noise, no frames` | bytes arrive but do not frame — **baud or framing constant**, not wiring |
+| `unit  silent` | nothing at all — wiring or power |
+
+Its action re-sends the factory probe, which is the only way to ask this unit "are you still there":
+it has no address, no ID register and no handshake, so a unit unplugged an hour ago otherwise looks
+identical to one that simply has not been spoken to.
+
+### Wi-Fi: window, held open, off
+
+The wheel cycles three states rather than two, because the two-state version could only offer a
+*timed* window — and having the radio drop mid-flash or mid-panel-session is the failure it caused:
+
+```
+closed  ->  open for ZIGNODE_WIFI_WINDOW_MAX_MIN   "wifi 15 min"
+window  ->  held open, no auto-close               "wifi stays on"
+held    ->  closed                                 "wifi off"
+```
+
+The panel has the same control (**Keep on** / **Restore window**). A hold is **not persisted**: the
+next reboot returns to a timed window, so a forgotten press costs one uptime rather than leaving a
+permanently associated station — which is what the window exists to prevent. For a genuinely
+always-on deployment set `CONFIG_ZIGNODE_WIFI_ALWAYS_ON`, a decision recorded in the build rather
+than in a keypress. The Wi-Fi page names the two apart (`held open` vs `always on`) because they
+differ in exactly that way.
+
 ## Adding a board
 
 1. Add a `config ZIGNODE_BOARD_<NAME>` to the `choice` in `Kconfig` (`depends on IDF_TARGET_*`),

@@ -67,7 +67,12 @@ bool zn_pump_is_on(void);
  * human-initiated dose (web "Run N s"): like the ON button it bypasses the min-off cooldown and
  * is tagged PUMP_SRC_MANUAL, so pressing it twice in a row is not refused. The engine passes
  * manual=false so an automatic pulse still honours the cooldown and cannot rapid-cycle the motor.
- * The hard max-runtime watchdog, the dry-run gate and the OTA inhibit apply either way. */
+ * The hard max-runtime watchdog, the dry-run gate and the OTA inhibit apply either way.
+ *
+ * Called while the pump is already ON it RE-TIMES the live run instead of starting a second one,
+ * but only within what is left of the max-runtime cap counted from the original OFF->ON. That
+ * bound is the reason a caller may hand this an untrusted trigger: repeating it cannot walk a run
+ * past the cap, it can only shorten what remains. */
 esp_err_t zn_pump_run_for(uint16_t run_s, bool manual);
 
 /* Runtime config setters (caller persists via nvs_store). max_runtime clamped to

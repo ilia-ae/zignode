@@ -40,6 +40,9 @@ static const char *TAG = "web";
 #include "event_log.h"
 #include "zignode.h"
 #include "time_source.h"
+#include "envpro.h"
+#include "iaq.h"
+#include "asr.h"
 #include "board.h"
 #include "sys_health.h"
 #include "oled.h"
@@ -185,7 +188,7 @@ static esp_err_t h_status(httpd_req_t *req)
                           ? PHYN[(int)negphy]
                           : (assoc ? (ap.phy_11ax ? "11ax?" : ap.phy_11n ? "11n" : "11g") : "-");
 
-    char buf[2688];
+    char buf[4096];
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"app_sha\":\"%s\",\"idf_ver\":\"%s\",\"epoch_ms\":%llu,"
         "\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
@@ -211,7 +214,7 @@ static esp_err_t h_status(httpd_req_t *req)
         "\"ping_target\":\"%s\",\"ping_ms\":%lu,\"ping_min\":%lu,\"ping_max\":%lu,"
         "\"ping_avg\":%lu,\"ping_sent\":%lu,\"ping_lost\":%lu,"
         "\"time_src\":%d,\"time_age\":%lu,\"local_time\":\"%s\",\"utc_offset\":%ld,"
-        "\"time_zb_syncs\":%lu,\"time_sntp_syncs\":%lu,\"time_offset\":%ld}",
+        "\"time_zb_syncs\":%lu,\"time_sntp_syncs\":%lu,\"time_offset\":%ld",
         zignode_version(), elf_sha, appd ? appd->idf_ver : "?", (unsigned long long)epoch_ms,
         zn_pump_is_on() ? 1 : 0, zn_we_is_enabled() ? 1 : 0,
         (int)zn_we_state(), (int)zn_we_last_veto(), moist, (unsigned)age, (int)src,
@@ -255,6 +258,66 @@ static esp_err_t h_status(httpd_req_t *req)
         (int)zn_time_source(),
         (unsigned long)(zn_time_age_s() == UINT32_MAX ? 0 : zn_time_age_s()), localbuf,
         (long)utcoff, (unsigned long)zbsync, (unsigned long)ntsync, (long)toff);
+
+    /* Climate + air quality, appended rather than threaded through the giant format above: the
+     * block is optional (no sensor -> "env":0) and keeping it separate means the argument list of
+     * the main snprintf does not grow another dozen positional entries to miscount. */
+    if (n > 0 && n < (int)sizeof(buf)) {
+        zn_env_t e;
+        zn_iaq_t q;
+        if (zn_env_read(&e)) {
+            n += snprintf(buf + n, sizeof(buf) - (size_t)n,
+                ",\"env\":1,\"env_t\":%d,\"env_rh\":%lu,\"env_p\":%lu,\"gas_ohm\":%lu,"
+                "\"gas_valid\":%d,\"env_age\":%u",
+                (int)e.temp_c100, (unsigned long)e.rh_m1000, (unsigned long)e.press_pa,
+                (unsigned long)e.gas_ohm, e.gas_valid ? 1 : 0, (unsigned)e.age_s);
+        } else {
+            n += snprintf(buf + n, sizeof(buf) - (size_t)n, ",\"env\":%d",
+                          zn_env_present() ? 2 : 0);      /* 2 = present but still warming up */
+        }
+        /* iaq_age is the indices' OWN clock, not env_age: the block above disappears entirely when
+         * the sensor stops answering, and even when it does answer its age_s belongs to the T/RH/P
+         * sample, which keeps refreshing while a dead heater freezes everything below. */
+        if (n > 0 && n < (int)sizeof(buf) && zn_iaq_get(&q)) {
+            n += snprintf(buf + n, sizeof(buf) - (size_t)n,
+                ",\"iaq\":%u,\"iaq_pct\":%u,\"iaq_acc\":%d,\"eco2\":%u,\"bvoc\":%lu,"
+                "\"iaq_base\":%lu,\"iaq_warmup\":%u,\"iaq_age\":%u",
+                (unsigned)q.iaq, (unsigned)q.aq_pct, (int)q.accuracy, (unsigned)q.eco2_ppm,
+                (unsigned long)q.bvoc_ppb, (unsigned long)q.base_ohm, (unsigned)q.warmup_s,
+                (unsigned)q.age_s);
+        }
+    }
+    /* Voice unit. Three states, not a boolean: the difference between "silent" and "noise but no
+     * frames" is the whole diagnosis (a framing/baud fault versus nothing plugged in), and a
+     * boolean would collapse it — which is what the OLED page was built to avoid, so the panel
+     * must not undo it. */
+    if (n > 0 && n < (int)sizeof(buf)) {
+        zn_asr_t a;
+        if (zn_asr_read(&a)) {
+            n += snprintf(buf + n, sizeof(buf) - (size_t)n,
+                ",\"asr\":%d,\"asr_id\":%u,\"asr_text\":\"%s\",\"asr_age\":%lu,"
+                "\"asr_count\":%lu,\"asr_stray\":%lu,\"asr_wake\":%u,\"asr_gated\":%d",
+                zn_asr_present() ? 1 : 2, (unsigned)a.id, a.text ? a.text : "",
+                (unsigned long)a.age_s, (unsigned long)a.count, (unsigned long)a.stray,
+                (unsigned)zn_asr_wake_left_s(), zn_asr_wake_gated() ? 1 : 0);
+
+            zn_asr_hist_t h[ZN_ASR_HIST];
+            const int hn = zn_asr_history(h, ZN_ASR_HIST);
+            if (hn > 0 && n > 0 && n < (int)sizeof(buf)) {
+                n += snprintf(buf + n, sizeof(buf) - (size_t)n, ",\"asr_log\":[");
+                for (int i = 0; i < hn && n > 0 && n < (int)sizeof(buf); i++)
+                    n += snprintf(buf + n, sizeof(buf) - (size_t)n,
+                                  "%s{\"id\":%u,\"t\":\"%s\",\"age\":%lu}", i ? "," : "",
+                                  (unsigned)h[i].id, h[i].text ? h[i].text : "",
+                                  (unsigned long)h[i].age_s);
+                if (n > 0 && n < (int)sizeof(buf)) n += snprintf(buf + n, sizeof(buf) - (size_t)n, "]");
+            }
+        } else {
+            n += snprintf(buf + n, sizeof(buf) - (size_t)n, ",\"asr\":0");
+        }
+    }
+    if (n > 0 && n < (int)sizeof(buf))
+        n += snprintf(buf + n, sizeof(buf) - (size_t)n, ",\"wifi_held\":%d}", zn_wifi_held() ? 1 : 0);
 
     /* snprintf returns what it WOULD have written. Sending that length would read past the
      * buffer, so clamp — a truncated status is a bug to notice, not a memory read to ship. */
@@ -325,6 +388,31 @@ static esp_err_t h_web(httpd_req_t *req)
     zn_web_set_autostart(on);
     return httpd_resp_sendstr(req, on ? "panel will start with Wi-Fi"
                                       : "panel will NOT start with Wi-Fi (Zigbee can turn it back on)");
+}
+
+/* Hold the radio up, or hand it back its deadline. Reachable only over the very connection it keeps
+ * alive, which is the point: closing the window from here is the last thing this session can do.
+ *
+ * `hold:0` restores a normal window rather than closing outright — a request that would drop the
+ * connection replying to it is a footgun on a page whose only purpose is remote maintenance. Use the
+ * existing window controls (or the wheel) to actually shut it down. */
+static esp_err_t h_wifi(httpd_req_t *req)
+{
+    if (!auth_ok(req)) return deny(req);
+    char body[64];
+    if (read_body(req, body, sizeof(body)) < 0)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+
+    const bool hold = json_int(body, "hold", 1) != 0;
+    const esp_err_t e = zn_wifi_open(hold ? ZN_WIFI_HOLD_OPEN
+                                          : CONFIG_ZIGNODE_WIFI_WINDOW_MAX_MIN);
+    if (e != ESP_OK)
+        return httpd_resp_sendstr(req, zn_pump_is_on() ? "refused: the pump is running"
+                                                       : "could not change the window");
+    if (hold) return httpd_resp_sendstr(req, "Wi-Fi held open — not saved, reboots to windowed");
+    char m[64];
+    snprintf(m, sizeof(m), "window restored: %u min", (unsigned)CONFIG_ZIGNODE_WIFI_WINDOW_MAX_MIN);
+    return httpd_resp_sendstr(req, m);
 }
 
 static esp_err_t h_antenna(httpd_req_t *req)
@@ -719,6 +807,7 @@ esp_err_t zn_web_start(void)
         {.uri = "/api/display", .method = HTTP_POST, .handler = h_display},
         {.uri = "/api/tz",      .method = HTTP_POST, .handler = h_tz},
         {.uri = "/api/web",     .method = HTTP_POST, .handler = h_web},
+        {.uri = "/api/wifi",    .method = HTTP_POST, .handler = h_wifi},
         {.uri = "/api/rules",   .method = HTTP_GET,  .handler = h_rules},
         {.uri = "/api/rule",    .method = HTTP_POST, .handler = h_rule_put},
         {.uri = "/api/log",     .method = HTTP_GET,  .handler = h_log},

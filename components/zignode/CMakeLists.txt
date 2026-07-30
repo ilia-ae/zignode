@@ -45,6 +45,10 @@ idf_component_register(
         "src/i2c_bus.c"
         "src/oled.c"
         "src/scroll.c"
+        "src/envpro.c"
+        "src/asr.c"
+        "src/iaq.c"
+        "src/vendor/bme68x/bme68x.c"
         "src/beeper.c"
         "src/rtc.c"
         "src/sd.c"
@@ -67,8 +71,10 @@ idf_component_register(
                   esp_wifi esp_netif esp_event esp_coex esp_http_server mbedtls esp_driver_tsens
                   ieee802154   # esp_ieee802154_get_recent_rssi()/_lqi() for the Zigbee link panel
                   # Expansion-Base peripheral drivers (core IDF; unreferenced ones link nothing, so
-                  # they cost the other boards nothing): OLED+RTC I2C, buzzer LEDC, microSD SPI+FATFS.
+                  # they cost the other boards nothing): OLED+RTC I2C, buzzer LEDC, microSD SPI+FATFS,
+                  # and UART for whatever the second port (D6/D7) is carrying — the Unit ASR today.
                   esp_driver_i2c esp_driver_ledc esp_driver_spi esp_driver_sdspi sdmmc fatfs vfs
+                  esp_driver_uart
                   ${ZN_MDNS_REQ}
 )
 
@@ -90,3 +96,8 @@ add_custom_command(
 add_custom_target(zn_web_gz DEPENDS "${ZN_WEB_GZ}")
 add_dependencies(${COMPONENT_LIB} zn_web_gz)
 target_add_binary_data(${COMPONENT_LIB} "${ZN_WEB_GZ}" BINARY)
+
+# Bosch's API defaults to float maths. The ESP32-C6 has no FPU, so that would be software-emulated
+# for no gain: the integer build reports temperature x100 and humidity x1000, which is exactly the
+# fixed-point form Zigbee's measurement clusters use anyway.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE BME68X_DO_NOT_USE_FPU)

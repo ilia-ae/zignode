@@ -43,6 +43,7 @@ static bool                     s_stack_ready;      /* netif + event loop + esp_
 static bool                     s_running;          /* esp_wifi_start() succeeded              */
 static int                      s_tries;
 static int64_t                  s_closes_at_us;
+static bool                     s_held;        /* up with no auto-close; see ZN_WIFI_HOLD_OPEN */
 
 /* ---- credentials: NVS wins, Kconfig is the fallback ------------------------------------- */
 
@@ -355,6 +356,19 @@ esp_err_t zn_wifi_open(uint16_t minutes)
     }
 
 #if !CONFIG_ZIGNODE_WIFI_ALWAYS_ON
+    if (minutes == ZN_WIFI_HOLD_OPEN) {
+        /* Cancel any window already counting down — otherwise a hold requested part-way through one
+         * would still be shut by the timer that window armed, which looks like the hold silently
+         * failing. */
+        if (s_close_timer) esp_timer_stop(s_close_timer);
+        s_closes_at_us = 0;
+        s_held         = true;
+        ESP_LOGW(TAG, "connecting to '%s'; HELD OPEN until closed (not saved — reboots to windowed)",
+                 ssid);
+        return ESP_OK;
+    }
+    s_held = false;
+
     const uint16_t cap = CONFIG_ZIGNODE_WIFI_WINDOW_MAX_MIN;
     const uint16_t win = (minutes > cap) ? cap : minutes;
 
@@ -378,6 +392,7 @@ void zn_wifi_close(void)
 {
     if (s_close_timer) esp_timer_stop(s_close_timer);
     s_closes_at_us = 0;
+    s_held         = false;
     s_ip4 = 0;
 
     /* Keep the state if it explains WHY we are closing (refused / failed), so the diagnostic
@@ -406,6 +421,17 @@ uint16_t zn_wifi_remaining_min(void)
     return (uint16_t)((left + 59999999) / 60000000);   /* round up, so "1" means "less than a minute" */
 }
 
+bool zn_wifi_held(void)
+{
+#if CONFIG_ZIGNODE_WIFI_ALWAYS_ON
+    /* A build configured always-on is held by definition, and reporting otherwise would have the
+     * display offer to "hold" something that is never going to close anyway. */
+    return true;
+#else
+    return s_held;
+#endif
+}
+
 #else  /* !CONFIG_ZIGNODE_ENABLE_WIFI ---------------------------------------------------- */
 
 esp_err_t zn_wifi_init(void)
@@ -418,6 +444,7 @@ void      zn_wifi_close(void) { }
 zn_wifi_state_t zn_wifi_state(void) { return ZN_WIFI_DISABLED; }
 uint32_t        zn_wifi_ip4(void) { return 0; }
 uint16_t        zn_wifi_remaining_min(void) { return 0; }
+bool            zn_wifi_held(void) { return false; }
 void zn_wifi_link_stats(uint32_t *a, uint32_t *b, uint32_t *c,
                         uint32_t *d, uint32_t *e, uint32_t *f)
 {

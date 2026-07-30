@@ -39,7 +39,20 @@ extern const zn_module_t zn_mod_rtc;
 #endif
 #if CONFIG_ZIGNODE_ENABLE_OLED && defined(BOARD_HAS_OLED)
 extern const zn_module_t zn_mod_oled;
+#endif
+#if CONFIG_ZIGNODE_ENABLE_SCROLL && defined(BOARD_HAS_I2C)
 extern const zn_module_t zn_mod_scroll;
+#endif
+/* Its own gate rather than a line inside the OLED one: ENV Pro is a sensor that reports over
+ * Zigbee and the web panel, so it is perfectly usable on a board whose display is turned off —
+ * and sharing the display's gate would make that combination fail to compile, not fail to run. */
+#if CONFIG_ZIGNODE_ENABLE_ENVPRO && defined(BOARD_HAS_I2C)
+extern const zn_module_t zn_mod_envpro;
+#endif
+/* Gated on the port ROLE rather than a BOARD_HAS_*: what D6/D7 are is a config choice, not a
+ * board fact, and the pin symbols only exist while the port is in UART mode. */
+#if CONFIG_ZIGNODE_ENABLE_ASR && CONFIG_ZIGNODE_PORT2_UART
+extern const zn_module_t zn_mod_asr;
 #endif
 #if CONFIG_ZIGNODE_ENABLE_BEEPER && defined(BOARD_HAS_BUZZER)
 extern const zn_module_t zn_mod_beeper;
@@ -78,9 +91,15 @@ static const zn_module_t *const s_modules[] = {
 #endif
 #if CONFIG_ZIGNODE_ENABLE_OLED && defined(BOARD_HAS_OLED)
     &zn_mod_oled,
+#endif
 #if CONFIG_ZIGNODE_ENABLE_SCROLL && defined(BOARD_HAS_I2C)
     &zn_mod_scroll,          /* after oled: it pages the display, so that must exist first */
 #endif
+#if CONFIG_ZIGNODE_ENABLE_ENVPRO && defined(BOARD_HAS_I2C)
+    &zn_mod_envpro,          /* ENV Pro (BME688): a plain sensor, no ordering needs of its own */
+#endif
+#if CONFIG_ZIGNODE_ENABLE_ASR && CONFIG_ZIGNODE_PORT2_UART
+    &zn_mod_asr,             /* voice: after oled, since a heard word pages the display */
 #endif
 #if CONFIG_ZIGNODE_ENABLE_BEEPER && defined(BOARD_HAS_BUZZER)
     &zn_mod_beeper,

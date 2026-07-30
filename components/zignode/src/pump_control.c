@@ -37,7 +37,8 @@ static const char *s_inhibit_why   = NULL;
 static uint16_t    s_max_runtime_s = DEFAULT_MAX_RUNTIME_S;
 static uint16_t    s_min_off_time  = DEFAULT_MIN_OFF_TIME_S;
 static uint8_t     s_flags         = 0;
-static int64_t     s_on_since_us   = 0;
+static int64_t     s_on_since_us   = 0;   /* start of the ARMED segment (moves on a re-arm) */
+static int64_t     s_run_start_us  = 0;   /* the OFF->ON itself; never moved while ON       */
 static int64_t     s_off_since_us  = 0;   /* 0 = never yet turned off (no cooldown) */
 static uint16_t    s_run_limit_s   = 0;   /* effective hard cap for the current run  */
 static pump_state_cb_t s_cb        = NULL;
@@ -105,6 +106,29 @@ static esp_err_t arm_watchdog_locked(void)
     return err;
 }
 
+/* The two refusals that are about the plant and the device rather than about rate-limiting the
+ * motor. Factored out of set_locked() because zn_pump_run_for() must apply them to EXTENDING a
+ * live run as well as to starting one: both are asserted by things that happen mid-run (an OTA
+ * download, the moisture sensor going open-circuit), and an extension that skipped them would
+ * water straight through a maintenance lock. */
+static esp_err_t hard_gates_locked(const char *what)
+{
+    /* maintenance lock (OTA in progress) — outranks everything, manual included */
+    if (s_inhibited) {
+        s_flags |= PUMP_FLAG_INHIBITED;
+        ESP_LOGW(TAG, "%s refused: locked for %s", what,
+                 s_inhibit_why ? s_inhibit_why : "maintenance");
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* dry-run / water-available gate (always enforced — never pump dry) */
+    if (!s_run_permitted) {
+        s_flags |= PUMP_FLAG_DRYRUN_BLOCK;
+        ESP_LOGW(TAG, "%s refused: run not permitted (dry-run gate)", what);
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}
+
 static esp_err_t set_locked(bool on, bool ignore_cooldown)
 {
     const int64_t now = esp_timer_get_time();
@@ -112,18 +136,8 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
     if (on) {
         if (s_on) return ESP_OK;                       /* already running — keep the armed timer */
 
-        /* maintenance lock (OTA in progress) — outranks everything, manual included */
-        if (s_inhibited) {
-            s_flags |= PUMP_FLAG_INHIBITED;
-            ESP_LOGW(TAG, "start refused: locked for %s", s_inhibit_why ? s_inhibit_why : "maintenance");
-            return ESP_ERR_INVALID_STATE;
-        }
-        /* dry-run / water-available gate (always enforced — never pump dry) */
-        if (!s_run_permitted) {
-            s_flags |= PUMP_FLAG_DRYRUN_BLOCK;
-            ESP_LOGW(TAG, "start refused: run not permitted (dry-run gate)");
-            return ESP_ERR_INVALID_STATE;
-        }
+        esp_err_t gate = hard_gates_locked("start");
+        if (gate != ESP_OK) return gate;
         /* min-off cooldown: protects the motor/relay from rapid AUTO cycling. Deliberate
          * MANUAL control (button / HA, via zn_pump_set) passes ignore_cooldown so a user can
          * freely toggle ON->OFF->ON without waiting out min_off_time. (skip if never ran yet) */
@@ -140,6 +154,7 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
         s_on = true;
         s_run_seq++;                 /* pin this run for the engine's ownership check */
         s_on_since_us = now;
+        s_run_start_us = now;        /* the one stamp a re-arm may not touch (see run_for) */
         if (s_run_limit_s == 0) s_run_limit_s = effective_cap_s();
         drive_pins(true);
 
@@ -153,8 +168,10 @@ static esp_err_t set_locked(bool on, bool ignore_cooldown)
             s_off_since_us = now;
             /* Lifetime pump-seconds. Written on every OFF rather than periodically: a pump
              * cycles a handful of times a day, so the NVS wear is nothing, and a counter that
-             * loses the last run on a power cut is a counter nobody trusts. */
-            const uint32_t ran = (uint32_t)((now - s_on_since_us) / 1000000LL);
+             * loses the last run on a power cut is a counter nobody trusts. Measured from the
+             * OFF->ON and not from s_on_since_us, which zn_pump_run_for() moves on a re-arm:
+             * from there it would book only the final segment of every re-timed run. */
+            const uint32_t ran = (uint32_t)((now - s_run_start_us) / 1000000LL);
             if (ran > 0 && ran < 86400u) {           /* ignore a nonsense clock */
                 s_total_run_s += ran;
                 /* Pump-seconds today from EVERY source, manual included. Kept separate from the
@@ -296,16 +313,42 @@ esp_err_t zn_pump_run_for(uint16_t run_s, bool manual)
     esp_err_t r;
 
     LOCK();
-    uint16_t cap = effective_cap_s();
-    s_run_limit_s = (run_s == 0 || run_s > cap) ? cap : run_s;
-    s_src = manual ? PUMP_SRC_MANUAL : PUMP_SRC_AUTO;
+    const uint16_t cap = effective_cap_s();
+    uint16_t want = (run_s == 0 || run_s > cap) ? cap : run_s;
+
     if (s_on) {
-        /* already running: re-arm the hard cutoff to the NEW limit (honor the contract) */
-        s_on_since_us = esp_timer_get_time();
-        r = arm_watchdog_locked();
+        /* Re-timing a live run, not starting one. The cutoff is re-armed from now, so the budget
+         * it may consume is what is LEFT of the cap since the OFF->ON — arming a full cap again
+         * is how a command repeated faster than it expires kept the pump on past
+         * HARD_MAX_RUNTIME_CEILING_S indefinitely: a stuck panel poll, or the ASR unit hearing
+         * "turn on" every second off a television, with nobody in the room aware it had started.
+         * The gates are re-tested here for the same reason set_locked() tests them — the header
+         * promises the inhibit and the dry-run gate apply to this call, and both are asserted by
+         * events that happen mid-run. */
+        r = hard_gates_locked("extend");
+        if (r == ESP_OK) {
+            const int64_t now  = esp_timer_get_time();
+            const int64_t left = (int64_t)cap - (now - s_run_start_us) / 1000000LL;
+            if (left <= 0) {
+                /* The watchdog should have fired already; only a starved timer task gets here.
+                 * Fail the same way it would rather than hand out a fresh run. */
+                ESP_LOGW(TAG, "extend refused: %us cap already spent — forcing OFF", (unsigned)cap);
+                set_locked(false, false);
+                s_flags |= PUMP_FLAG_MAXRUN_TRIPPED;
+                r = ESP_ERR_INVALID_STATE;
+            } else {
+                if (want > left) want = (uint16_t)left;
+                s_run_limit_s = want;
+                s_src = manual ? PUMP_SRC_MANUAL : PUMP_SRC_AUTO;
+                s_on_since_us = now;
+                r = arm_watchdog_locked();
+            }
+        }
     } else {
         /* A human dose bypasses the min-off cooldown exactly like the ON button; an automatic
          * pulse keeps it so the engine cannot rapid-cycle the motor. */
+        s_run_limit_s = want;
+        s_src = manual ? PUMP_SRC_MANUAL : PUMP_SRC_AUTO;
         r = set_locked(true, manual);
     }
     on = s_on; fl = s_flags; cb = s_cb;
