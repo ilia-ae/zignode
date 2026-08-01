@@ -97,6 +97,7 @@ static const char *TAG = "asr";
 #define ASR_GAP_MS      2          /* see read_uart()                             */
 #define ASR_PROBE_MS    1500
 #define ASR_REPEAT_MS   750
+#define ASR_HEXDUMP_MIN_GAP_MS 500   /* see read_uart(): a floating line is a byte source */
 
 static bool     s_open;            /* the UART came up; the task is listening     */
 static bool     s_seen;            /* at least one well-formed frame has arrived  */
@@ -383,10 +384,22 @@ static void read_uart(TickType_t wait)
     if (more > 0) n += more;
 
 #if CONFIG_ZIGNODE_ASR_HEXDUMP
-    /* Before any framing is applied, because during a first bring-up the question is "is it
-     * saying anything at all" — and a wrong framing constant and a dead unit are the same
-     * observation everywhere else in this file. */
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, buf, n, ESP_LOG_INFO);
+    /* Before any framing is applied, because during a first bring-up the question is "is it saying
+     * anything at all" — and a wrong framing constant and a dead unit are the same observation
+     * everywhere else in this file.
+     *
+     * Throttled, because the case this exists to diagnose includes "nothing is connected", and an
+     * unconnected input is not quiet — it floats, and floats produce bytes without end. Unthrottled
+     * this turned a diagnostic aid into a log flood that outran the console. One dump per interval
+     * still answers the question it was added for. */
+    {
+        static int64_t s_last_dump_us;
+        const int64_t now_us = esp_timer_get_time();
+        if (now_us - s_last_dump_us >= ASR_HEXDUMP_MIN_GAP_MS * 1000) {
+            s_last_dump_us = now_us;
+            ESP_LOG_BUFFER_HEX_LEVEL(TAG, buf, n, ESP_LOG_INFO);
+        }
+    }
 #endif
 
     for (int i = 0; i < n; i++) feed(buf[i]);
@@ -522,7 +535,14 @@ static esp_err_t asr_init(void)
 
     /* A task of its own, not an esp_timer callback: the timer task also repaints the display and
      * polls the scroll wheel every 60-100 ms, and this one blocks on the UART indefinitely. */
-    if (xTaskCreate(asr_task, "asr", 4096, NULL, 5, NULL) != pdPASS) {
+    /* 8 KB, not 4. The work this task does is trivial, but the LOGGING is not: ESP_LOG goes through
+     * vprintf, which on RISC-V takes well over a kilobyte of stack on its own, and the hexdump path
+     * nests another ESP_LOG inside a loop. 4 KB survived a bench where the unit was attached and the
+     * line was quiet, then overflowed the moment the same firmware ran on a board with NOTHING on
+     * D6/D7: a floating input is not silent, it is a byte source, and every byte took the log path.
+     * The fault surfaced as a stack-protection panic inside newlib's lock, with the TCB overwritten
+     * far enough that even the task name in the dump was garbage. */
+    if (xTaskCreate(asr_task, "asr", 8192, NULL, 5, NULL) != pdPASS) {
         uart_driver_delete(ASR_UART);
         s_open = false;
         return ESP_ERR_NO_MEM;

@@ -22,6 +22,12 @@
 #include "ir_blaster.h"
 #include "event_log.h"
 #include "zn_module.h"
+#include "envpro.h"         /* zn_env_read() — no-op stub on a build without the BME688 */
+#include "iaq.h"
+#include "asr.h"            /* zn_asr_read() — likewise stubbed when the unit is not built */
+#include "board.h"          /* zn_board_set_antenna() */
+#include "oled.h"           /* zn_oled_set_flip()/_set_autopage() */
+#include "sys_health.h"     /* zn_health_temp_dc() */
 
 #include <string.h>
 #include <inttypes.h>
@@ -33,6 +39,8 @@
 #include "esp_system.h"     /* esp_restart() */
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#include "esp_app_desc.h"              /* esp_app_get_elf_sha256() — Basic DateCode */
 
 #include "esp_zigbee_core.h"
 #include "esp_zigbee_secur.h"          /* esp_zb_secur_network_min_join_lqi_set() */
@@ -55,12 +63,33 @@
 #include "web_ui.h"
 #include "time_source.h"
 
+#if CONFIG_ZIGNODE_ENABLE_WIFI
+#include "esp_wifi.h"       /* esp_wifi_sta_get_ap_info() — the RSSI behind ATTR_WIFI_RSSI */
+#endif
+
 static const char *TAG = "zb";
 
 /* ZCL character strings are length-prefixed, so the public API can take plain C strings and
  * we build the on-the-wire form here. Sized to the ZCL maximum plus the prefix and a NUL. */
 static char s_manuf[34], s_model[34], s_swbuild[34];
+static char s_datecode[20];            /* Basic 0x0006 — the running image's ELF SHA-256 prefix */
 static zn_zb_identity_t s_id;          /* resolved identity; zeroed = built-in defaults */
+
+/* Backing store for the writable TZ attribute 0x0077, in the same length-prefixed form.
+ *
+ * Seeded FULL at the ZCL maximum, because this seed is the ONLY bound there is on a remote write.
+ * esp_zb_custom_cluster_add_custom_attr() mallocs the attribute's storage to the size of the value
+ * it is handed here, and ZBOSS commits an incoming write as memcpy(storage, value, len_byte + 1) —
+ * unclamped, and BEFORE ESP_ZB_CORE_SET_ATTR_VALUE_CB_ID fires. The ATTR_TZ handler therefore
+ * cannot refuse an over-long zone, only refuse to APPLY it: with a 64-character seed any node on
+ * the network could write 254 characters into a 65-byte allocation and shred the heap behind it.
+ * 254 is where zb_zcl_get_attribute_size() tops out for a character string (0xFF is its "invalid
+ * string" and yields 1), so at this size no write can reach past the end.
+ * The filler is never observable: zn_zigbee_report_engine() replaces it with the real zone on the
+ * first tick, and nothing can read an attribute before the device has joined. */
+#define ZB_TZ_MAX_CHARS   39    /* == sizeof(s_tz) - 1 in time_source.c — what we ACCEPT   */
+#define ZB_TZ_CAP_CHARS   254   /* largest ZCL character string — what we must SURVIVE     */
+static char s_tz_zcl[1 + ZB_TZ_CAP_CHARS + 1];
 
 static void zcl_str(char *dst, size_t cap, const char *s, const char *builtin)
 {
@@ -88,6 +117,7 @@ static void zcl_str(char *dst, size_t cap, const char *s, const char *builtin)
 
 #define HA_ON_OFF_OUTPUT_DEVICE_ID  ESP_ZB_HA_ON_OFF_OUTPUT_DEVICE_ID
 #define HUMIDITY_SENSOR_DEVICE_ID   0x0307            /* generic sensor device id (Z2M binds by cluster) */
+#define CLIMATE_SENSOR_DEVICE_ID    ESP_ZB_HA_TEMPERATURE_SENSOR_DEVICE_ID
 
 /* Soil Moisture Measurement. esp-zigbee-lib models Relative Humidity but not this one, so we
  * declare it ourselves — as a CLIENT, because we do not measure soil, we LISTEN to something
@@ -268,6 +298,11 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
         u16 = r0->pulse_s;        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_PULSE_S,     ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
         u16 = r0->soak_s;         esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_SOAK_S,      ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
         u8  = r0->max_pulses;     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_MAX_PULSES,  ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        /* Two more staging fields, declared here with their siblings even though the 0x0030 block
+         * ran out of ids before they existed. Grouping follows the cursor, not the numbering. */
+        u8  = r0->tod_catchup_min; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_TOD_CATCHUP, ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
+        u32 = ((uint32_t)r0->win_start_min << 16) | r0->win_end_min;
+        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_TIME_WINDOW, ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
         u8  = 0;                  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_COMMIT,      ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
         u8  = 0;                  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RULE_VALID,       ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
         u8  = 0xFF;               esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RUN_RULE_NOW,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
@@ -300,6 +335,44 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_ENTRY,     ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EVTLOG_TIME,      ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
 #endif
+
+    /* ---- climate + air quality, voice unit, node settings ----
+     * Declared unconditionally, exactly like the Wi-Fi window above: one Z2M converter then serves
+     * the H2 and both C6 variants, and a board without the hardware answers 0 through the two
+     * presence attributes instead of answering "unsupported attribute" through the whole block.
+     * The measurement clusters on EP_CLIMATE are the ones that appear and disappear with the unit,
+     * because an ENDPOINT is interview-cached and an attribute is not. */
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_CLIMATE_STATE,   ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_GAS_OHM,         ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_BASE_OHM,    ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u16 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_INDEX,       ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_ACCURACY,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_BVOC_PPB,        ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u16 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_WARMUP_S,    ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+    u16 = 0xFFFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_AGE_S,       ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+    u16 = 0xFFFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENV_AGE_S,       ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_STATE,       ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_LAST_ID,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_COUNT,       ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_AGE_S,       ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_STRAY,       ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u16 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_WAKE_LEFT_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_WAKE_GATED,  ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+
+    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TZ, ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING, RW, s_tz_zcl);
+    u8 = zn_board_antenna_external() ? 1 : 0;
+    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ANTENNA_EXT,   ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u8 = zn_oled_flipped()  ? 1 : 0;
+    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_OLED_FLIP,     ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u8 = zn_oled_autopage() ? 1 : 0;
+    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_OLED_AUTOPAGE, ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u8 = 0;       esp_zb_custom_cluster_add_custom_attr(cl, ATTR_REBOOT,    ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
+    u8 = 0;       esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_HELD, ESP_ZB_ZCL_ATTR_TYPE_U8, RO, &u8);
+    {   /* s8, so a signed dBm survives the wire as a negative number rather than as 181 */
+        int8_t s8 = 0;
+        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_RSSI, ESP_ZB_ZCL_ATTR_TYPE_S8, RO, &s8);
+    }
 
     return cl;
 }
@@ -356,7 +429,23 @@ static esp_zb_cluster_list_t *create_pump_ep(void)
         esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, s_model);
         /* swBuildId -> Z2M/HA "Firmware version" (was "Unknown" without it). */
         esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID, s_swbuild);
+        /* DateCode carries the ELF SHA-256 prefix, which swBuildId cannot: two builds of "2.0.0"
+         * are the same string and different images. Z2M shows DateCode on the device page, so
+         * "is this the image I built" becomes answerable after an OTA without opening Wi-Fi —
+         * the same 16 hex digits the panel prints as app_sha. */
+        esp_zb_basic_cluster_add_attr(basic, ESP_ZB_ZCL_ATTR_BASIC_DATE_CODE_ID, s_datecode);
     }
+
+    /* Device Temperature Configuration — the DIE, not the room. This cluster describes the device
+     * itself, which is why the chip sensor belongs here and not on EP_CLIMATE beside the BME688's
+     * air temperature. CurrentTemperature is whole degrees C (int16), so the tenths that
+     * zn_health_temp_dc() returns are divided down at the report. Thermal creep in a sealed
+     * enclosure is a thing to be alerted on, not browsed for. */
+    esp_zb_device_temp_config_cluster_cfg_t dtc_cfg = {
+        .current_temperature = ESP_ZB_ZCL_VALUE_S16_NONE,   /* until the first sample */
+    };
+    esp_zb_cluster_list_add_device_temp_config_cluster(cl, esp_zb_device_temp_config_cluster_create(&dtc_cfg),
+                                                       ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
 
 #if CONFIG_ZIGNODE_ENABLE_ZB_CONFIG_CLUSTER
     esp_zb_cluster_list_add_custom_cluster(cl, create_cfg_cluster(), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
@@ -418,6 +507,85 @@ static esp_zb_cluster_list_t *create_soil_ep(void)
     return cl;
 }
 
+#if CONFIG_ZIGNODE_ENABLE_ENVPRO && defined(BOARD_HAS_I2C)
+/* EP14 — Air: Basic(min) + Identify + Temperature + Relative Humidity + Pressure + CO2.
+ *
+ * Every MeasuredValue is seeded at its ZCL invalid sentinel rather than at zero, so a coordinator
+ * that interviews us during the sensor's warm-up shows "unknown" instead of a plausible 0 degC at
+ * 0 %RH — the same honesty the panel's "warming up" state buys, and the only way an unplugged unit
+ * is distinguishable from a very cold room. */
+static esp_zb_cluster_list_t *create_climate_ep(void)
+{
+    esp_zb_cluster_list_t *cl = esp_zb_zcl_cluster_list_create();
+
+    esp_zb_basic_cluster_cfg_t basic_cfg = {
+        .zcl_version  = ESP_ZB_ZCL_BASIC_ZCL_VERSION_DEFAULT_VALUE,
+        .power_source = 0x01,   /* mains */
+    };
+    esp_zb_cluster_list_add_basic_cluster(cl, esp_zb_basic_cluster_create(&basic_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    esp_zb_identify_cluster_cfg_t id_cfg = { .identify_time = 0 };
+    esp_zb_cluster_list_add_identify_cluster(cl, esp_zb_identify_cluster_create(&id_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    /* 0x0402 MeasuredValue is centi-degrees C — the exact unit zn_env_t.temp_c100 already carries,
+     * so this one maps 1:1 with no conversion anywhere. Range is the BME688's own -40..+85 C. */
+    esp_zb_temperature_meas_cluster_cfg_t temp_cfg = {
+        .measured_value = ESP_ZB_ZCL_VALUE_S16_NONE,
+        .min_value      = -4000,
+        .max_value      =  8500,
+    };
+    esp_zb_cluster_list_add_temperature_meas_cluster(cl, esp_zb_temperature_meas_cluster_create(&temp_cfg),
+                                                     ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    /* The SECOND 0x0405 on this device. EP13's instance is soil; this one is air. Same cluster,
+     * different endpoint — see EP_CLIMATE in the header for why that is the resolution and not a
+     * collision. Centi-%RH, so zn_env_t.rh_m1000 (per-mille) is divided by ten at the report. */
+    esp_zb_humidity_meas_cluster_cfg_t hum_cfg = {
+        .measured_value = ESP_ZB_ZCL_VALUE_U16_NONE,
+        .min_value      = 0,
+        .max_value      = 10000,
+    };
+    esp_zb_cluster_list_add_humidity_meas_cluster(cl, esp_zb_humidity_meas_cluster_create(&hum_cfg),
+                                                  ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    /* Pressure. MeasuredValue is hPa here (pascals / 100), which is what Z2M reads and labels,
+     * even though the letter of the ZCL calls the field kPa — following the letter would put the
+     * device an order of magnitude out on every dashboard in the ecosystem. ScaledValue + Scale
+     * are added underneath so the spec-conformant reader gets the same number: the ZCL defines
+     * ScaledValue = 10^Scale x pascals, so Scale has to be NEGATIVE — at -1 the wire carries
+     * press_pa/10, ten times finer than MeasuredValue and still well inside the int16, whereas a
+     * positive Scale would demand 1013250 for sea level and overflow the attribute outright. */
+    esp_zb_pressure_meas_cluster_cfg_t press_cfg = {
+        .measured_value = ESP_ZB_ZCL_VALUE_S16_NONE,
+        .min_value      =  300,      /* hPa — the BME688's specified span */
+        .max_value      = 1100,
+    };
+    esp_zb_attribute_list_t *press = esp_zb_pressure_meas_cluster_create(&press_cfg);
+    {
+        int16_t scaled = ESP_ZB_ZCL_VALUE_S16_NONE;
+        int8_t  scale  = -1;
+        esp_zb_pressure_meas_cluster_add_attr(press, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID, &scaled);
+        esp_zb_pressure_meas_cluster_add_attr(press, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALE_ID, &scale);
+    }
+    esp_zb_cluster_list_add_pressure_meas_cluster(cl, press, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    /* eCO2. The cluster's MeasuredValue is a FRACTION OF ONE in single-precision, not ppm, so 800
+     * ppm goes out as 0.0008 — a factor of a million wrong looks entirely plausible on a graph.
+     * Standard rather than custom because every eCO2 sensor in the ecosystem (SGP30, CCS811,
+     * ENS160) reports here, so the Home Assistant device class is right; that this figure is
+     * INFERRED and not measured rides on ATTR_IAQ_ACCURACY, which ships in the same change. */
+    esp_zb_carbon_dioxide_measurement_cluster_cfg_t co2_cfg = {
+        .measured_value     = ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_UNKNOWN,
+        .min_measured_value = 0.0f,
+        .max_measured_value = 0.01f,   /* 10 000 ppm — past anything the estimator will claim */
+    };
+    esp_zb_cluster_list_add_carbon_dioxide_measurement_cluster(
+        cl, esp_zb_carbon_dioxide_measurement_cluster_create(&co2_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    return cl;
+}
+#endif /* CONFIG_ZIGNODE_ENABLE_ENVPRO && BOARD_HAS_I2C */
+
 static esp_zb_ep_list_t *build_endpoints(void)
 {
     esp_zb_ep_list_t *ep_list = esp_zb_ep_list_create();
@@ -440,12 +608,30 @@ static esp_zb_ep_list_t *build_endpoints(void)
     };
     esp_zb_ep_list_add_ep(ep_list, create_soil_ep(), ep_soil);
 
+#if CONFIG_ZIGNODE_ENABLE_ENVPRO && defined(BOARD_HAS_I2C)
+    esp_zb_endpoint_config_t ep_climate = {
+        .endpoint = EP_CLIMATE, .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .app_device_id = CLIMATE_SENSOR_DEVICE_ID, .app_device_version = 0,
+    };
+    esp_zb_ep_list_add_ep(ep_list, create_climate_ep(), ep_climate);
+#endif
+
     return ep_list;
 }
 
 /* ---------------------------------------------------------------------------
  * Attribute reporting (periodic) for On/Off (EP10) and Humidity (EP13)
  * ------------------------------------------------------------------------- */
+/* Two cadences that are NOT the pump's REPORT_*_INTERVAL_S, because neither signal changes at the
+ * pump's rate. The air readings can never be newer than the sensor's own sampling interval, and a
+ * die temperature is a minutes-scale quantity; reporting either every 15 s would spend the shared
+ * radio saying nothing new. */
+#if CONFIG_ZIGNODE_ENABLE_ENVPRO && defined(BOARD_HAS_I2C)
+#define CLIMATE_REPORT_MIN_S   CONFIG_ZIGNODE_ENVPRO_INTERVAL_S
+#define CLIMATE_REPORT_MAX_S   (CONFIG_ZIGNODE_ENVPRO_INTERVAL_S * 10)
+#endif
+#define DEVTEMP_REPORT_MIN_S   60
+#define DEVTEMP_REPORT_MAX_S   600
 /* Create a binding on THIS device (src EP/cluster -> coordinator) so autonomous attribute
  * reports always have a destination. The coordinator normally sets this up via Configure
  * Reporting, but that binding does NOT survive a device power-cycle — so reporting silently
@@ -528,6 +714,82 @@ static void configure_reporting(void)
         },
     };
     esp_zb_zcl_update_reporting_info(&rep_hum);
+
+    /* Chip temperature. Deliberately NOT on the pump's 15 s heartbeat: a die warms over minutes,
+     * so that cadence would spend radio time repeating "still 41 C". Ten minutes idle, or as soon
+     * as it moves two degrees. */
+    selfbind_to_coordinator(EP_PUMP, ESP_ZB_ZCL_CLUSTER_ID_DEVICE_TEMP_CONFIG);
+    esp_zb_zcl_reporting_info_t rep_dtc = {
+        .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
+        .ep           = EP_PUMP,
+        .cluster_id   = ESP_ZB_ZCL_CLUSTER_ID_DEVICE_TEMP_CONFIG,
+        .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+        .attr_id      = ESP_ZB_ZCL_ATTR_DEVICE_TEMP_CONFIG_CURRENT_TEMP_ID,
+        .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .manuf_code   = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC,
+        .u.send_info  = {
+            .min_interval = DEVTEMP_REPORT_MIN_S, .max_interval = DEVTEMP_REPORT_MAX_S,
+            .def_min_interval = DEVTEMP_REPORT_MIN_S, .def_max_interval = DEVTEMP_REPORT_MAX_S,
+            .delta.s16 = 2,
+        },
+    };
+    esp_zb_zcl_update_reporting_info(&rep_dtc);
+
+#if CONFIG_ZIGNODE_ENABLE_ENVPRO && defined(BOARD_HAS_I2C)
+    /* The air clusters. Cadence follows the SENSOR, not the pump: the BME688 is sampled every
+     * CONFIG_ZIGNODE_ENVPRO_INTERVAL_S, so reporting faster than that can only ever repeat the
+     * previous number. Each self-bind matters as much as the reporting entry — the coordinator's
+     * own Configure Reporting binding does not survive a power-cycle, which is what silently
+     * stopped reporting after a reboot until someone hit "Reconfigure". */
+    static const struct {
+        uint16_t cluster;
+        uint16_t attr;
+        uint16_t delta;          /* u16/s16 alike: these are all 16-bit measured values */
+    } CLIMATE_REP[] = {
+        { ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT,     ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID,     10 },  /* 0.10 C  */
+        { ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, 0x0000 /* MeasuredValue */,               100 },  /* 1 %RH   */
+        { ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID,  1 },  /* 1 hPa   */
+    };
+    for (size_t i = 0; i < sizeof(CLIMATE_REP) / sizeof(CLIMATE_REP[0]); i++) {
+        selfbind_to_coordinator(EP_CLIMATE, CLIMATE_REP[i].cluster);
+        esp_zb_zcl_reporting_info_t rep = {
+            .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
+            .ep           = EP_CLIMATE,
+            .cluster_id   = CLIMATE_REP[i].cluster,
+            .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+            .attr_id      = CLIMATE_REP[i].attr,
+            .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+            .manuf_code   = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC,
+            .u.send_info  = {
+                .min_interval = CLIMATE_REPORT_MIN_S, .max_interval = CLIMATE_REPORT_MAX_S,
+                .def_min_interval = CLIMATE_REPORT_MIN_S, .def_max_interval = CLIMATE_REPORT_MAX_S,
+                .delta.u16 = CLIMATE_REP[i].delta,
+            },
+        };
+        esp_zb_zcl_update_reporting_info(&rep);
+    }
+
+    /* CO2 is kept out of that table: its MeasuredValue is single-precision, so the reportable
+     * change belongs in delta.f32 and not in the u16 the three above share. 20 ppm as a fraction
+     * of one — small enough to track a room filling up, coarse enough not to report estimator
+     * jitter as news. */
+    selfbind_to_coordinator(EP_CLIMATE, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT);
+    esp_zb_zcl_reporting_info_t rep_co2 = {
+        .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
+        .ep           = EP_CLIMATE,
+        .cluster_id   = ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT,
+        .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+        .attr_id      = ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID,
+        .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .manuf_code   = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC,
+        .u.send_info  = {
+            .min_interval = CLIMATE_REPORT_MIN_S, .max_interval = CLIMATE_REPORT_MAX_S,
+            .def_min_interval = CLIMATE_REPORT_MIN_S, .def_max_interval = CLIMATE_REPORT_MAX_S,
+            .delta.f32 = 20.0f / 1000000.0f,
+        },
+    };
+    esp_zb_zcl_update_reporting_info(&rep_co2);
+#endif /* CONFIG_ZIGNODE_ENABLE_ENVPRO && BOARD_HAS_I2C */
 }
 
 /* ---------------------------------------------------------------------------
@@ -561,6 +823,11 @@ static void zb_stage_publish(void)
     u16 = s_stage.pulse_s;       SETA(ATTR_RULE_PULSE_S, u16);
     u16 = s_stage.soak_s;        SETA(ATTR_RULE_SOAK_S, u16);
     u8 = s_stage.max_pulses;     SETA(ATTR_RULE_MAX_PULSES, u8);
+    u8 = s_stage.tod_catchup_min; SETA(ATTR_RULE_TOD_CATCHUP, u8);
+    {   /* both halves of the time window through one attribute — see ATTR_RULE_TIME_WINDOW */
+        uint32_t win = ((uint32_t)s_stage.win_start_min << 16) | s_stage.win_end_min;
+        SETA(ATTR_RULE_TIME_WINDOW, win);
+    }
     u8 = (uint8_t)zn_wp_validate_rule(&s_stage);  SETA(ATTR_RULE_VALID, u8);
 #undef SETA
 }
@@ -574,6 +841,119 @@ static void zb_publish_serial(void)
     uint32_t s = zn_wp_serial();
     esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
                                  ATTR_PROGRAM_SERIAL, &s, false);
+}
+
+/* Rebuild the length-prefixed 0x0077 value from whatever zone is actually in effect. Called on
+ * every tick rather than only after a write, so a zone the time module refused — or one changed
+ * from the panel — corrects itself on the wire within five seconds instead of leaving the
+ * attribute asserting a setting the device never took. */
+static void zb_publish_tz(void)
+{
+    zcl_str(s_tz_zcl, sizeof(s_tz_zcl), zn_time_tz(), "\x04" "UTC0");   /* builtin is pre-prefixed */
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+                                 ATTR_TZ, s_tz_zcl, false);
+}
+
+/* Mirror the optional peripherals onto the wire: the 0x0060/0x0070/0x007C diagnostics on every
+ * board, and the EP_CLIMATE measurement clusters wherever the sensor is actually built.
+ *
+ * The 0xFC00 half is deliberately NOT wrapped in CONFIG_ZIGNODE_ENABLE_ENVPRO/_ASR: envpro.h,
+ * iaq.h and asr.h all stub to false where the hardware is absent, so an H2 falls straight through
+ * to state 0 — which is the whole reason those attributes were declared on every board instead of
+ * shipping three Z2M converters. The measurement clusters DO need the guard, and the same two-part
+ * one build_endpoints() uses: the option without a bus builds no EP_CLIMATE, so writing to it would
+ * be a write into an endpoint the node never advertised.
+ *
+ * Caller holds the Zigbee lock. */
+static void zb_publish_sensors(void)
+{
+    const uint8_t role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE;
+    uint8_t u8; uint16_t u16; uint32_t u32;
+#define SETA(id, var) esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, (id), &(var), false)
+
+    zn_env_t e;
+    zn_iaq_t q;
+    const bool have_env = zn_env_read(&e);
+    const bool have_iaq = zn_iaq_get(&q);
+
+    u8  = have_env ? 2 : (zn_env_present() ? 1 : 0);   SETA(ATTR_CLIMATE_STATE, u8);
+    /* An unstable heater reports the 0 sentinel and not the resistance it last read while cold:
+     * this is the measurement every index below is estimated from, so a stale number here would
+     * make a drifting index look explained. */
+    u32 = (have_env && e.gas_valid) ? e.gas_ohm : 0;   SETA(ATTR_GAS_OHM, u32);
+    u16 = have_env ? e.age_s : 0xFFFF;                 SETA(ATTR_ENV_AGE_S, u16);
+
+    /* No else-branch on purpose: nothing computed yet leaves the seeds (0, and 0xFFFF for the age)
+     * standing, and once something has been computed zn_iaq_get() keeps returning it with the
+     * accuracy forced to UNRELIABLE — blanking these would throw away that distinction. */
+    if (have_iaq) {
+        u32 = q.base_ohm;                  SETA(ATTR_IAQ_BASE_OHM, u32);
+        u16 = q.iaq;                       SETA(ATTR_IAQ_INDEX, u16);
+        u8  = (uint8_t)q.accuracy;         SETA(ATTR_IAQ_ACCURACY, u8);
+        u32 = q.bvoc_ppb;                  SETA(ATTR_BVOC_PPB, u32);
+        u16 = q.warmup_s;                  SETA(ATTR_IAQ_WARMUP_S, u16);
+        u16 = q.age_s;                     SETA(ATTR_IAQ_AGE_S, u16);
+    }
+
+    zn_asr_t a;
+    if (zn_asr_read(&a)) {
+        /* A port that opened and has never framed is state 2, not "absent": with 0x0074 climbing
+         * that is the baud/framing signature, and collapsing it into 0 loses the diagnosis. */
+        u8  = zn_asr_present() ? 1 : 2;    SETA(ATTR_ASR_STATE, u8);
+        u8  = a.id;                        SETA(ATTR_ASR_LAST_ID, u8);
+        u32 = a.count;                     SETA(ATTR_ASR_COUNT, u32);
+        u32 = a.age_s;                     SETA(ATTR_ASR_AGE_S, u32);
+        u32 = a.stray;                     SETA(ATTR_ASR_STRAY, u32);
+    } else {
+        u8  = 0;                           SETA(ATTR_ASR_STATE, u8);
+    }
+    u16 = zn_asr_wake_left_s();            SETA(ATTR_ASR_WAKE_LEFT_S, u16);
+    u8  = zn_asr_wake_gated() ? 1 : 0;     SETA(ATTR_ASR_WAKE_GATED, u8);
+
+#if CONFIG_ZIGNODE_WIFI_ALWAYS_ON
+    u8 = 2;                                /* held by the build, so nothing can close it */
+#else
+    u8 = zn_wifi_held() ? 1 : 0;
+#endif
+    SETA(ATTR_WIFI_HELD, u8);
+    {   /* Signed, because the number worth having is always negative; 0 means "not associated",
+         * which is what a closed window looks like and why esp_wifi's failure is not logged. */
+        int8_t rssi = 0;
+#if CONFIG_ZIGNODE_ENABLE_WIFI
+        wifi_ap_record_t ap;
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) rssi = (int8_t)ap.rssi;
+#endif
+        SETA(ATTR_WIFI_RSSI, rssi);
+    }
+#undef SETA
+
+#if CONFIG_ZIGNODE_ENABLE_ENVPRO && defined(BOARD_HAS_I2C)
+    if (have_env) {
+        int16_t s16 = e.temp_c100;         /* centi-degrees C both sides — see create_climate_ep() */
+        esp_zb_zcl_set_attribute_val(EP_CLIMATE, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, role,
+                                     ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &s16, false);
+        u16 = (uint16_t)(e.rh_m1000 / 10); /* per-mille -> centi-%RH */
+        esp_zb_zcl_set_attribute_val(EP_CLIMATE, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, role,
+                                     0x0000 /* MeasuredValue */, &u16, false);
+        /* Both pressure forms from the one sample, and they must agree: hPa in MeasuredValue for
+         * the ecosystem, pascals/10 at Scale 1 for a reader that honours ScaledValue. */
+        s16 = (int16_t)(e.press_pa / 100);
+        esp_zb_zcl_set_attribute_val(EP_CLIMATE, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, role,
+                                     ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID, &s16, false);
+        s16 = (int16_t)(e.press_pa / 10);
+        esp_zb_zcl_set_attribute_val(EP_CLIMATE, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, role,
+                                     ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID, &s16, false);
+    }
+    if (have_iaq) {
+        /* Fraction of one, not ppm: 0x040D's MeasuredValue is defined that way, and shipping ppm
+         * here is a factor of a million that still plots plausibly. The "this is INFERRED" caveat
+         * rides on ATTR_IAQ_ACCURACY, which is why it is not gated on the accuracy here. */
+        float co2 = (float)q.eco2_ppm / 1000000.0f;
+        esp_zb_zcl_set_attribute_val(EP_CLIMATE, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, role,
+                                     ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID,
+                                     &co2, false);
+    }
+#endif /* CONFIG_ZIGNODE_ENABLE_ENVPRO && BOARD_HAS_I2C */
 }
 
 static void zb_stage_load(uint8_t idx)
@@ -630,7 +1010,36 @@ void zn_zigbee_report_engine(void)
         u32 = (age == UINT32_MAX) ? 0xFFFFFFFEu : age;
     }
     esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, role, ATTR_TIME_AGE_S, &u32, false);
+
+    /* Die temperature into Device Temperature Configuration. That attribute reports on
+     * max_interval whether or not it moved, so with nothing writing it the node published its
+     * S16_NONE seed as a literal -32768 C every ten minutes — and the thermal creep the cluster
+     * exists to catch could never register, because the value never changed. Whole degrees on the
+     * wire, hence the tenths divide down here; a failed read writes nothing rather than 0 C. */
+    {
+        int16_t dc = 0;
+        if (zn_health_temp_dc(&dc)) {
+            int16_t deg = (int16_t)(dc / 10);
+            esp_zb_zcl_set_attribute_val(EP_PUMP, ESP_ZB_ZCL_CLUSTER_ID_DEVICE_TEMP_CONFIG, role,
+                                         ESP_ZB_ZCL_ATTR_DEVICE_TEMP_CONFIG_CURRENT_TEMP_ID,
+                                         &deg, false);
+        }
+    }
+    zb_publish_sensors();            /* likewise inside the lock; see its header comment */
+    zb_publish_tz();                 /* inside the lock: it sets an attribute like everything above */
     esp_zb_lock_release();
+}
+
+/* Restart on the scheduler rather than from the write handler, because the Default Response has
+ * not left yet: an esp_restart() inside the handler makes a reboot that WORKED look like a command
+ * that never arrived, and Z2M answers that by retrying the write into the node that has already
+ * come back. Half a second is the response, not the radio settling. */
+static void zb_reboot_cb(uint8_t param)
+{
+    (void)param;
+    zn_pump_set(false);       /* the relay line floats through a reset — belt and braces */
+    ESP_LOGW(TAG, "rebooting on request from the coordinator");
+    esp_restart();
 }
 
 static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
@@ -774,6 +1183,16 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
         case ATTR_RULE_PULSE_S:     s_stage.pulse_s         = *(uint16_t *)val; goto stage_touched;
         case ATTR_RULE_SOAK_S:      s_stage.soak_s          = *(uint16_t *)val; goto stage_touched;
         case ATTR_RULE_MAX_PULSES:  s_stage.max_pulses      = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_TOD_CATCHUP: s_stage.tod_catchup_min = *(uint8_t  *)val; goto stage_touched;
+        case ATTR_RULE_TIME_WINDOW: {
+            /* Both halves raw, unclamped: zn_wp_validate_rule() is what tells the operator that
+             * 1500 is not a minute of the day. Silently clamping would commit a window nobody
+             * asked for while the stack still ACKed the write. */
+            const uint32_t w = *(uint32_t *)val;
+            s_stage.win_start_min = (uint16_t)(w >> 16);
+            s_stage.win_end_min   = (uint16_t)(w & 0xFFFF);
+            goto stage_touched;
+        }
         stage_touched: {
             /* publish the validator verdict so HA can show it BEFORE committing */
             uint8_t v = (uint8_t)zn_wp_validate_rule(&s_stage);
@@ -853,6 +1272,66 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             return ESP_OK;   /* readout cursor — not persisted */
         }
 #endif
+        /* ---- node settings with no second remote path on a board without Wi-Fi ----
+         * Each of these already persists itself in its own module, so none of them falls through
+         * to zn_pump_settings_save_field() below: they are not pump settings and writing the pump
+         * blob for them would only rewrite fields nobody touched. */
+        case ATTR_TZ: {
+            /* A ZCL character string is length-prefixed and NOT terminated, so the zone has to be
+             * copied out before anything can treat it as a C string. An over-long one is refused
+             * rather than truncated because a clipped POSIX rule is still a VALID rule: it would
+             * commit a plausible-looking wrong zone. Keeping the write in bounds is NOT this
+             * check's job — the stack stored the value before calling us; that is s_tz_zcl's. */
+            const uint8_t *zs = (const uint8_t *)val;
+            const uint8_t  n  = zs ? zs[0] : 0;
+            if (n == 0 || n > ZB_TZ_MAX_CHARS) {   /* 0xFF is ZCL's "invalid string" and fails here too */
+                zb_publish_tz();                   /* undo the value the stack already stored */
+                return ESP_ERR_INVALID_ARG;
+            }
+            char tz[ZB_TZ_MAX_CHARS + 1];
+            memcpy(tz, zs + 1, n);
+            tz[n] = '\0';
+            const esp_err_t r = zn_time_set_tz(tz);
+            zb_publish_tz();   /* the zone in effect, which after a refusal is not the one written */
+            return r;
+        }
+        case ATTR_ANTENNA_EXT: {
+            /* Mirror the switch's real position back whatever happens. The stack has already
+             * stored the written value, so on a board with no RF switch the attribute would
+             * otherwise assert an antenna the hardware cannot select — and this is the one write
+             * that can cut the link it arrived on, which makes the read-back the whole safety net. */
+            const esp_err_t r = zn_board_set_antenna((*(uint8_t *)val) != 0);
+            uint8_t now = zn_board_antenna_external() ? 1 : 0;
+            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID,
+                                         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_ANTENNA_EXT, &now, false);
+            return r;
+        }
+        case ATTR_OLED_FLIP: {
+            const esp_err_t r = zn_oled_set_flip((*(uint8_t *)val) != 0);
+            uint8_t now = zn_oled_flipped() ? 1 : 0;   /* still 0 where the module is stubbed out */
+            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID,
+                                         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_OLED_FLIP, &now, false);
+            return r;
+        }
+        case ATTR_OLED_AUTOPAGE: {
+            const esp_err_t r = zn_oled_set_autopage((*(uint8_t *)val) != 0);
+            uint8_t now = zn_oled_autopage() ? 1 : 0;
+            esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID,
+                                         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ATTR_OLED_AUTOPAGE, &now, false);
+            return r;
+        }
+        case ATTR_REBOOT: {
+            if (*(uint8_t *)val != ZB_REBOOT_MAGIC) return ESP_OK;   /* see ATTR_REBOOT in the header */
+            if (zn_pump_is_on()) {
+                /* Same refusal as the panel's /api/reboot, for the same reason: the relay's
+                 * active-LOW line floats through a reset, so a restart mid-run leaves water
+                 * flowing with nothing left running to stop it. */
+                ESP_LOGW(TAG, "reboot refused: the pump is running");
+                return ESP_ERR_INVALID_STATE;
+            }
+            esp_zb_scheduler_alarm(zb_reboot_cb, 0, 500);
+            return ESP_OK;
+        }
         default:
             return ESP_OK;   /* unknown / read-only attr */
         }
@@ -1232,6 +1711,21 @@ esp_err_t zn_zigbee_device_start(const zn_zb_identity_t *id)
     zcl_str(s_manuf,   sizeof(s_manuf),   s_id.manufacturer, ZB_MANUF_NAME);
     zcl_str(s_model,   sizeof(s_model),   s_id.model,        ZB_MODEL_NAME);
     zcl_str(s_swbuild, sizeof(s_swbuild), s_id.sw_build_id,  ZB_SW_BUILD_ID);
+    {   /* The same 16 hex digits the panel reports as app_sha, so the two can be compared by eye.
+         * Filled HERE beside the other identity strings and not at the first report: the Basic
+         * cluster is built from this buffer, and a ZCL string's storage is allocated from the
+         * value the attribute is CREATED with — left zeroed it is a one-byte allocation holding
+         * an empty DateCode, which no later write could grow. */
+        char elf_sha[17];
+        esp_app_get_elf_sha256(elf_sha, sizeof(elf_sha));
+        zcl_str(s_datecode, sizeof(s_datecode), elf_sha, "\x00");
+    }
+    /* The full-capacity filler s_tz_zcl documents. This value — not the check in on_set_attr, which
+     * the stack only reaches after it has already committed the write — is what sizes the buffer a
+     * coordinator's write memcpy's into. */
+    s_tz_zcl[0] = (char)ZB_TZ_CAP_CHARS;
+    memset(s_tz_zcl + 1, ' ', ZB_TZ_CAP_CHARS);
+    s_tz_zcl[1 + ZB_TZ_CAP_CHARS] = '\0';
     ESP_LOGI(TAG, "identity: %s / %s, sw %s; OTA mfr 0x%04x type 0x%04x ver 0x%08lx",
              s_manuf + 1, s_model + 1, s_swbuild + 1,
              s_id.ota_manufacturer, s_id.ota_image_type, (unsigned long)s_id.ota_file_version);

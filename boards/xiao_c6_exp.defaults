@@ -3,3 +3,18 @@
 # board via Kconfig). SD stays OFF: its SPI pins overlap the pump — see docs/BOARDS.md to enable it
 # with the pump-pin overrides. Build with: tools/build_board.sh xiao_c6_exp
 CONFIG_ZIGNODE_BOARD_XIAO_C6_EXP=y
+
+# The Unit ASR lives on the second port of THIS rig. It belongs here rather than in site.defaults,
+# which is a per-MACHINE layer applied to every board: putting it there switched the voice module on
+# for the bare XIAO C6 too, where D6/D7 have nothing attached — and a floating input is a byte
+# source, not silence, so every stray byte took the logging path (see asr.c on the stack it cost).
+CONFIG_ZIGNODE_PORT2_UART=y
+CONFIG_ZIGNODE_ENABLE_ASR=y
+
+# The ENV Pro hangs off the Expansion Base's I2C bus, and BOARD_HAS_I2C exists on no other profile —
+# so this is the only board that can grow EP14, which is exactly what the Z2M converter's
+# ZigNode.C6Exp definition already declares unconditionally. Left off here, a stock build advertised
+# no EP14 while Z2M gave that model climate entities, and EP14 is interview-cached: enabling it
+# later costs a full re-pair rather than a Reconfigure. Costs nothing with nothing at 0x77 —
+# envpro.c logs "no BME688" and never arms the heater.
+CONFIG_ZIGNODE_ENABLE_ENVPRO=y

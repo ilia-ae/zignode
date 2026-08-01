@@ -680,14 +680,33 @@ static esp_err_t h_ota(httpd_req_t *req)
 {
     if (!auth_ok(req)) return deny(req);
 
-    /* Same rule as the Zigbee path: the update lands via a reboot, and a reboot with the pump
-     * latched on keeps watering. Refuse rather than interrupt a cycle silently. */
+    /* STOP the pump rather than refuse. The reason the old refusal existed still holds — the update
+     * lands via a reboot, and a reboot with the pump latched on keeps watering (docs/OTA.md) — but
+     * refusing was the wrong conclusion from it: it means a device whose pump is stuck ON cannot be
+     * updated, which is exactly the situation where the update is most likely to be the fix. The
+     * cost of stopping is an interrupted watering cycle; the cost of refusing can be a flooded pot
+     * and no way to intervene remotely.
+     *
+     * Ordering matters: OFF happens BEFORE a single byte of the image is accepted, so the pump is
+     * already down no matter where the transfer then fails. */
     if (zn_pump_is_on()) {
-        zn_event_log_add(EVT_OTA, ZN_OTA_EVT_REFUSED);
-        httpd_resp_set_status(req, "409 Conflict");
-        return httpd_resp_sendstr(req, "refused: the pump is running");
+        if (zn_pump_set(false) != ESP_OK) {
+            /* It would not stop. Rebooting now is the one action guaranteed to make that worse, so
+             * this is the case that still refuses — and it is a fault worth naming, not a policy. */
+            ESP_LOGE(TAG, "OTA refused: the pump is running and will not stop");
+            zn_event_log_add(EVT_OTA, ZN_OTA_EVT_REFUSED);
+            httpd_resp_set_status(req, "409 Conflict");
+            return httpd_resp_sendstr(req, "refused: the pump is running and would not stop");
+        }
+        ESP_LOGW(TAG, "OTA: pump forced OFF before accepting the image");
+        zn_event_log_add(EVT_PUMP_OFF, 0);
     }
+    /* Hold it down for the rest of the update. Without this the watering engine, a rule coming due,
+     * or a Zigbee command could start it again mid-transfer — and the reboot at the end would land
+     * with the pump on after all, which is the very outcome the stop above was for. */
+    zn_pump_inhibit(true, "web ota");
     if (req->content_len <= 0) {
+        zn_pump_inhibit(false, "web ota");
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no image");
     }
 
@@ -706,23 +725,30 @@ static esp_err_t h_ota(httpd_req_t *req)
     if (have_want) {
         for (char *p = want; *p; p++) *p = (char)tolower((unsigned char)*p);
         if (strlen(want) != 64) {
+            zn_pump_inhibit(false, "web ota");
             return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                        "X-SHA-256 must be 64 hex characters");
         }
     }
 
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    if (!part) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
+    if (!part) {
+        zn_pump_inhibit(false, "web ota");
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
+    }
 
     esp_ota_handle_t h = 0;
     esp_err_t err = esp_ota_begin(part, req->content_len, &h);
-    if (err != ESP_OK) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota_begin");
+    if (err != ESP_OK) {
+        zn_pump_inhibit(false, "web ota");
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota_begin");
+    }
 
     mbedtls_sha256_context sha;
     mbedtls_sha256_init(&sha);
     mbedtls_sha256_starts(&sha, 0);        /* 0 = SHA-256 (not SHA-224) */
 
-    zn_pump_inhibit(true, "web ota");
+    /* Already inhibited above, before any byte was accepted — see the top of this handler. */
     zn_event_log_add(EVT_OTA, ZN_OTA_EVT_START);
     ESP_LOGW(TAG, "OTA upload -> %s, %d bytes (pump locked)%s", part->label, req->content_len,
              have_want ? ", digest declared" : "");

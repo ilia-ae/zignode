@@ -18,6 +18,24 @@
 #define EP_SOIL        13   /* Relative Humidity Measurement: soil moisture %   */
 /* (EP 12 was a binary Mode endpoint; pump mode is now the 3-way 0x0009 config attr) */
 
+/* Air: Temperature 0x0402 + Relative Humidity 0x0405 + Pressure 0x0403 + CO2 0x040D.
+ *
+ * A SEPARATE endpoint, not more clusters on EP10/EP13, because ZCL gives one cluster instance per
+ * endpoint and EP13's 0x0405 already means SOIL. Declaring air humidity as a second 0x0405 instance
+ * here is precisely the mechanism the spec provides for two humidities on one device: EP13 keeps
+ * its meaning, no coordinator-side entity moves, and the converter tells them apart by endpoint.
+ *
+ * 14, never 12: a coordinator that interviewed the v1 firmware still has the retired Mode endpoint
+ * cached, and reusing the number would hand the air readings to whatever that cache says EP12 was.
+ * Built only where CONFIG_ZIGNODE_ENABLE_ENVPRO meets BOARD_HAS_I2C, the pair envpro.c and the
+ * registry already gate the driver on. The option alone is not enough: it arrives from
+ * site.defaults, a per-MACHINE layer build_board.sh appends to EVERY board, so an H2 — which has no
+ * I2C bus and therefore compiles the BME688 driver out entirely — would otherwise advertise four
+ * measurement clusters that nothing on that build can ever write. An endpoint is interview-cached,
+ * so an inert one pollutes the device page until someone re-pairs, unlike an attribute that can
+ * read "not built". */
+#define EP_CLIMATE     14
+
 /* ---- Custom config cluster (on EP_PUMP) — a PLAIN custom cluster, NOT manufacturer-
  * specific: attributes carry no manufacturer code, so the Z2M converter must omit it too.
  * PUMP_MANUF_CODE is used ONLY as the OTA image manufacturer id, never for this cluster. ---- */
@@ -127,6 +145,136 @@
 #define ATTR_ENERGY_WH        0x005A  /* u32, RO: runtime x rated power — an ESTIMATE, no sensor   */
 #define ATTR_TIME_SOURCE      0x005B  /* u8,  RO: 0 none, 1 Zigbee coordinator, 2 SNTP            */
 #define ATTR_TIME_AGE_S       0x005C  /* u32, RO: seconds since the last successful sync           */
+
+/* ---- Air quality (0x0060..) — everything the ENV Pro produces that ZCL has no cluster for ----
+ * The four MEASUREMENTS (T, RH, P, eCO2) are standard clusters on EP_CLIMATE; what lives here is
+ * the derived half, plus the two questions the measurement clusters structurally cannot answer.
+ *
+ * Declared on EVERY board, the same choice as the Wi-Fi window block above: one Z2M converter then
+ * serves the H2 and both C6 variants, and 0x0060 reading 0 is a cheaper way to say "no unit here"
+ * than three converters are. 0x0069..0x006F are left free for a second climate unit or a PM sensor. */
+
+/* u8, RO: 0 = no unit, 1 = present but still warming up, 2 = live. THREE states, not a boolean,
+ * and not folded into the clusters' own sentinels: 0x0402 can say its MeasuredValue is invalid but
+ * it cannot say WHY, and "nothing plugged in" versus "heater still settling" is the entire
+ * diagnosis. The panel refuses to collapse those two; so does this. */
+#define ATTR_CLIMATE_STATE    0x0060
+
+/* u32, RO: raw MOX gas resistance in ohms, 0 when the heater has not reached its setpoint.
+ * Zero is the sentinel rather than a second validity attribute because a heated film cannot
+ * measure zero ohms, so the value is unambiguous on its own. This is the MEASUREMENT behind every
+ * estimate below and the number that explains a drifting index. */
+#define ATTR_GAS_OHM          0x0061
+#define ATTR_IAQ_BASE_OHM     0x0062  /* u32, RO: tracked clean-air baseline — tells "the room got
+                                       * worse" from "the baseline drifted", which the index alone
+                                       * cannot                                                    */
+#define ATTR_IAQ_INDEX        0x0063  /* u16, RO: 0..500, BSEC convention HIGHER = WORSE. No
+                                       * standard cluster models an aggregate index; aq_pct is
+                                       * deliberately absent, being 100-iaq/5 the converter derives */
+
+/* u8, RO: 0..3, BSEC's accuracy scale. MANDATORY companion to 0x0063/0x0065 and to the eCO2 on
+ * EP_CLIMATE: iaq.h's contract is that nobody presents a number the sensor has not earned, and a
+ * bare 0x040D CO2 entity in Home Assistant has nowhere to carry that caveat. Never ship the
+ * indices without it. */
+#define ATTR_IAQ_ACCURACY     0x0064
+
+/* u32, RO: breath-VOC equivalent in ppb. Custom because the pinned esp-zigbee-lib declares only
+ * CO2 and PM2.5 from the concentration family — there is no VOC cluster to be standard on, and
+ * routing it through Analog Input 0x000C would need converter code to say what the number means
+ * anyway, which is strictly more machinery for the same entity. */
+#define ATTR_BVOC_PPB         0x0065
+#define ATTR_IAQ_WARMUP_S     0x0066  /* u16, RO: burn-in seconds left — turns "untrusted" into
+                                       * "untrusted for another N seconds", i.e. wait vs debug     */
+
+/* u16, RO each. TWO clocks on purpose, mirroring /api/status: the T/RH/P sample keeps refreshing
+ * while a dead heater freezes the indices, so a single age would hide exactly the failure the
+ * pair exists to expose. 0xFFFF = nothing to age yet. */
+#define ATTR_IAQ_AGE_S        0x0067
+#define ATTR_ENV_AGE_S        0x0068
+
+/* ---- Voice unit (0x0070..) — read-only, because the unit is an INPUT ----
+ * Declared on every board for the same reason as the block above; 0x0070 reads 0 where the unit
+ * is not built in. */
+
+/* u8, RO: 0 = not installed or the port never opened, 1 = listening, 2 = port open but silent.
+ * A boolean would collapse "silent" into "absent", which is the one distinction both the OLED
+ * page and the panel were built to preserve — with 0x0074 climbing, state 2 is the baud/framing
+ * signature rather than dead hardware. */
+#define ATTR_ASR_STATE        0x0070
+
+/* u8, RO: id of the last recognised command; 0 = nothing heard yet. The ID, not the phrase: the
+ * device owns the id and the label is a presentation concern, so the 42-word table stays in the
+ * Z2M converter beside PUMP_MODE_LOOKUP instead of costing a ZCL char string per report. An
+ * attribute report here is what makes a spoken word an automation trigger, which the panel cannot
+ * offer at all. */
+#define ATTR_ASR_LAST_ID      0x0071
+#define ATTR_ASR_COUNT        0x0072  /* u32, RO: recognitions since boot                          */
+#define ATTR_ASR_AGE_S        0x0073  /* u32, RO: seconds since that recognition                   */
+#define ATTR_ASR_STRAY        0x0074  /* u32, RO: bytes discarded resynchronising. A climbing stray
+                                       * with a static count is the baud/framing fault; without it
+                                       * a remote observer only ever sees silence                  */
+
+/* u16 / u8, RO. Both, because asr.h documents that "0 seconds left" means the window is SHUT and
+ * also means no window is configured at all — 0x0076 is the only thing that tells them apart, and
+ * they call for opposite actions. */
+#define ATTR_ASR_WAKE_LEFT_S  0x0075
+#define ATTR_ASR_WAKE_GATED   0x0076
+
+/* ---- Node settings reachable only from here on a board with no Wi-Fi (0x0077..) ---- */
+
+/* ZCL char string, RW: the POSIX TZ, applied through zn_time_set_tz() and persisted by it.
+ * The STRING, not a numeric UTC offset: time_source.h refuses an offset because it cannot express
+ * daylight saving, and a 06:00 watering rule would then slip an hour twice a year. This is the
+ * highest-value gap on the H2, which has no Wi-Fi and therefore no panel at all — its zone is
+ * otherwise frozen at CONFIG_ZIGNODE_TZ while the coordinator it takes its clock from may sit in
+ * another country. Mind the inverted sign: Dubai (UTC+4) is "GST-4". */
+#define ATTR_TZ               0x0077
+
+/* u8, RW: 1 = u.FL connector, 0 = on-board ceramic; UNSUPPORTED on a board with no switch, the
+ * same shape ATTR_ZED_POLL_S already uses on a Router build. Wi-Fi and 802.15.4 share the one
+ * antenna, so this write can cut the link that sent it — which is exactly why the value is mirrored
+ * back every tick: the read-back is what makes trying it safe. */
+#define ATTR_ANTENNA_EXT      0x0078
+#define ATTR_OLED_FLIP        0x0079  /* u8, RW: rotate the panel 180. Persisted in NVS already, so
+                                       * this is genuinely "set it once, from wherever you are";
+                                       * UNSUPPORTED where no display is built                     */
+#define ATTR_OLED_AUTOPAGE    0x007A  /* u8, RW: display carousel on/off, same stub behaviour      */
+
+/* u8, RW, acts ONLY on the magic value 0xA5; every other value is ignored. The magic matters: a
+ * coordinator replaying cached attribute writes after a rejoin must not be able to restart the
+ * node. Keeps the panel's refusal to reboot while the pump is running, for the same reason — the
+ * relay's active-LOW line floats through a reset, so a restart mid-run can leave water flowing.
+ * On the H2 this is the ONLY remote restart there is: no panel, no Wi-Fi, and a wedged node
+ * otherwise needs someone to walk to it. */
+#define ATTR_REBOOT           0x007B
+#define ZB_REBOOT_MAGIC       0xA5    /* mirrored by REBOOT_MAGIC in the Z2M converter */
+
+/* u8, RO: 0 = windowed or closed, 1 = held open, 2 = always-on by Kconfig. ATTR_WIFI_STATE 0x0051
+ * reads 2 (connected) in all three cases and zn_wifi_remaining_min() returns 0 in all three by
+ * design, so nothing else on the wire can tell "held" from "about to close itself".
+ * The ACTION needs no attribute: ZN_WIFI_HOLD_OPEN is UINT16_MAX, so writing 65535 to
+ * ATTR_WIFI_WINDOW already takes zn_wifi_open()'s hold branch. */
+#define ATTR_WIFI_HELD        0x007C
+#define ATTR_WIFI_RSSI        0x007D  /* s8, RO: dBm, 0 when not associated. The one Wi-Fi number
+                                       * worth having BEFORE the window is opened — it answers
+                                       * "will the OTA upload survive" without spending the window
+                                       * to find out                                              */
+
+/* ---- Two rule fields whose ids sit outside the 0x0030 block, which is full ----
+ * Staged and committed exactly like every other rule field (write ATTR_RULE_SELECT first), and
+ * republished by the same cursor; only the numbers are out of sequence. */
+
+/* u8, RW: minutes after a missed time-of-day slot in which the rule still fires. Without it a rule
+ * CREATED over Zigbee silently keeps whatever catch-up the slot happened to hold — zb_stage_load()
+ * copies the stored rule whole, so the field survives a commit but can never be set. */
+#define ATTR_RULE_TOD_CATCHUP 0x007E
+
+/* u32, RW: (win_start_min << 16) | win_end_min, the packing idiom ATTR_IR_NEC and ATTR_EVTLOG_ENTRY
+ * already use, so one id covers both halves of the window. ZN_WP_COND_TIME_WINDOW (0x003A bit1) was
+ * settable while both halves stayed pinned at 0, and the engine reads start == end as "window
+ * unused" — so the bit bought nothing but a clock requirement and the rule kept watering at 03:00
+ * on a surface that claimed a window. Silent over-watering, not a veto. */
+#define ATTR_RULE_TIME_WINDOW 0x007F
 
 /* Mirror the engine's live state into the read-only 0xFC00 diagnostics attributes. */
 void zn_zigbee_report_engine(void);
