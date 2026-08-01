@@ -228,6 +228,7 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
     u8  = (uint8_t)zn_settings()->mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IR_NEC,           ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
+    u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_PULSE_S,     ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     /* ---- watering engine + programmable rules ---- */
     {
         zn_wp_program_t pr; zn_wp_get(&pr);
@@ -697,6 +698,31 @@ static esp_err_t on_set_attr(const esp_zb_zcl_set_attr_value_message_t *msg)
             uint32_t code = *(uint32_t *)val;   /* (address<<16)|command */
             zn_ir_send_nec((uint16_t)(code >> 16), (uint16_t)(code & 0xFFFF));
             zn_event_log_add(EVT_IR_SENT, (uint16_t)(code & 0xFFFF));
+            return ESP_OK;                      /* transient action — do not persist */
+        }
+        case ATTR_PUMP_PULSE_S: {
+            /* The safe way to water from a network: see ATTR_PUMP_PULSE_S in zigbee_device.h for
+             * why this is not an on/off. Everything here goes through zn_pump_run_for(), the same
+             * choke-point the panel, the wheel and the voice unit use, so the interlocks and the
+             * runtime cap apply identically no matter which of them asked. */
+            uint16_t want = *(uint16_t *)val;
+            if (want == 0) want = CONFIG_ZIGNODE_ZB_PULSE_S;   /* the one-tap dose */
+
+            const bool extending = zn_pump_is_on();
+            const esp_err_t e = zn_pump_run_for(want, true);
+            if (e == ESP_OK) {
+                ESP_LOGI(TAG, "zigbee pulse: %s %us", extending ? "extend by" : "run for",
+                         (unsigned)want);
+            } else {
+                /* Name the refusal. "Nothing happened" over a mesh is indistinguishable from a
+                 * command that never arrived, and the two want completely different responses. */
+                const uint8_t fl = zn_pump_status_flags();
+                ESP_LOGW(TAG, "zigbee pulse refused: %s",
+                         fl & PUMP_FLAG_INHIBITED    ? "update staged"
+                       : fl & PUMP_FLAG_DRYRUN_BLOCK ? "dry-run block"
+                       : fl & PUMP_FLAG_COOLDOWN     ? "cooldown"
+                                                     : "cap spent or not permitted");
+            }
             return ESP_OK;                      /* transient action — do not persist */
         }
 #if CONFIG_ZIGNODE_ENABLE_EVENTLOG

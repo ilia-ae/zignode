@@ -440,6 +440,24 @@ menu "ZigNode"
             The Unit ASR is fixed at 115200 8N1 and cannot be reconfigured; enabling it at any
             other rate raises a build warning rather than leaving a unit that looks dead.
 
+    config ZIGNODE_ZB_PULSE_S
+        int "Seconds a one-tap Zigbee watering pulse runs"
+        range 1 600
+        default 5
+        help
+            Writing 0 to the 0xFC00 attribute PUMP_PULSE_S (0x0018) waters for this long and stops
+            by itself. It is what the Zigbee2MQTT "water" button sends, and the reason the pump is
+            not exposed as a plain on/off there.
+
+            An ON that relies on a later OFF arriving puts the water on the network's reliability:
+            a coordinator restart, a rejoin, a lost route or a wedged bridge, and the pump keeps
+            running with nothing left to stop it. A pulse carries its own end — once the device has
+            it, the network can vanish entirely and the pump still stops.
+
+            Pressing again while it runs ADDS this many seconds rather than restarting, and the
+            total stays bounded by the max-runtime cap measured from the first ON. So repeats add
+            water and can never add unbounded water.
+
     config ZIGNODE_ENABLE_ASR
         bool "Enable the M5Stack Unit ASR (U194) offline speech recognition"
         depends on ZIGNODE_PORT2_UART

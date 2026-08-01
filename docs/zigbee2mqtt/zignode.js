@@ -53,6 +53,10 @@ const ATTRS = [
     {prop: 'moist_raw_air',    id: 0x0006, type: T.U16, access: 'ALL', cat: 'config', min: 0, max: 4095, desc: 'Dry (air) ADC calibration point'},
     {prop: 'moist_raw_water',  id: 0x0007, type: T.U16, access: 'ALL', cat: 'config', min: 0, max: 4095, desc: 'Wet (water) ADC calibration point'},
     {prop: 'status_flags',     id: 0x0008, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: 'Pump status flags bitmask (maxrun/cooldown/dryrun/...)'},
+    {prop: 'pump_pulse_s',     id: 0x0018, type: T.U16, access: 'SET', unit: 's', min: 0, max: 600,
+     desc: 'Water for exactly this many seconds, then stop WITHOUT a further command. 0 uses the '
+         + "device's configured dose. Sending again while it runs ADDS that many seconds; the total "
+         + 'stays bounded by max_runtime_s counted from the first ON, so repeats can never run away'},
     {prop: 'ir_nec',           id: 0x000A, type: T.U32, access: 'SET', cat: 'config', min: 0, max: 4294967295, desc: 'Transmit an IR NEC frame: write (address << 16) | command'},
     {prop: 'evtlog_count',     id: 0x000B, type: T.U16, access: 'STATE_GET', cat: 'diagnostic', desc: 'Number of events stored in the persistent event ring'},
     {prop: 'evtlog_select',    id: 0x000C, type: T.U16, access: 'ALL', cat: 'config', min: 0, max: 1024, desc: 'Event-log cursor: write index i (0 = oldest) to select an event'},
@@ -279,6 +283,11 @@ configExposes.push(
     e.enum('pump_mode', ea.ALL, Object.keys(PUMP_MODE_LOOKUP))
         .withDescription('Pump driver: relay (G2), transistor (G1), or both (default; moisture off)')
         .withCategory('config'),
+    e.enum('water', ea.SET, ['pulse'])
+        .withDescription('One tap = one dose, which then stops by itself. Deliberately not an '
+            + 'on/off switch: an ON that depends on a later OFF arriving puts the water on the '
+            + "network's reliability, and a coordinator restart or a lost route would leave the "
+            + 'pump running. Tap again while it runs to add another dose.'),
     e.text('rule_write', ea.SET)
         .withDescription('Write a whole rule in one action, as JSON: ' +
             '{"index":0,"trigger":2,"every_min":180,"action":1,"pulse_s":20,"moist_below":30,' +
@@ -288,10 +297,23 @@ configExposes.push(
 );
 
 // ---- the plain-custom-cluster part as a self-contained modernExtend ----
+// One tap = one dose. Writes 0 rather than a number of seconds so the DEVICE owns the dose length:
+// the firmware clamps to its own cap regardless, and a converter that hardcoded a duration would
+// disagree with the device the moment ZIGNODE_ZB_PULSE_S changed.
+const tzWater = {
+    key: ['water'],
+    convertSet: async (entity, key, value, meta) => {
+        await entity.write(0xFC00, {0x0018: {value: 0, type: 0x21}}, {disableDefaultResponse: true});
+        // No state echo: the pulse is an action, not a setting, and reporting 'pulse' back would
+        // leave a stale value sitting in the entity forever.
+        return {};
+    },
+};
+
 const zignodeConfig = {
     isModernExtend: true,
     fromZigbee: [fzPumpConfig, fzPumpConfigStr],
-    toZigbee: [...tzPumpConfig, tzRuleWrite],
+    toZigbee: [...tzPumpConfig, tzRuleWrite, tzWater],
     exposes: configExposes,
     configure: [
         async (device) => {

@@ -51,6 +51,20 @@
 #define ATTR_TODAY_RUN_S      0x0016  /* u16, RO: automation pump-seconds used today     */
 #define ATTR_TODAY_RUNS       0x0017  /* u8, RO: automation cycles started today         */
 
+/* u16, write-only: run the pump for N seconds and stop BY ITSELF; 0 = ZIGNODE_ZB_PULSE_S.
+ *
+ * This exists because on/off over a mesh is the wrong shape for a pump. An ON that depends on a
+ * later OFF arriving puts the water on the network's reliability: a coordinator restart, a rejoin,
+ * a lost route or a wedged bridge and the pump is still running with nothing left to stop it. A
+ * pulse carries its own end — once the device has it, the network can disappear entirely and the
+ * pump still stops.
+ *
+ * Writing again while running EXTENDS by that many seconds rather than restarting, and the total
+ * is still bounded by ATTR_MAX_RUNTIME_S measured from the original OFF->ON. So repeat presses add
+ * water and can never add unbounded water; a stuck automation writing every second cannot walk the
+ * run past the cap. See zn_pump_run_for(). */
+#define ATTR_PUMP_PULSE_S     0x0018
+
 /* ---- watering program: global limits (0x0020..) ---- */
 #define ATTR_DAILY_BUDGET_S   0x0020  /* u16, RW */
 #define ATTR_DAILY_MAX_RUNS   0x0021  /* u8,  RW */

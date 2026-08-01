@@ -643,14 +643,25 @@ static esp_err_t h_pump(httpd_req_t *req)
      * browser closes, the Wi-Fi drops or the page never sends the off. */
     const int secs = json_int(body, "for", 0);
     if (secs > 0) {
+        /* Whether this STARTS or EXTENDS has to be sampled before the call, and it is the more
+         * useful half of the answer: pressing the dose button twice is a normal way to ask for more
+         * water, and "running for 5s" both times gives no way to tell an added dose from a click
+         * that did nothing. */
+        const bool extending = zn_pump_is_on();
+
         esp_err_t e = zn_pump_run_for((uint16_t)secs, true);   /* manual dose: no cooldown gate */
         if (e != ESP_OK) {
             ESP_LOGW(TAG, "manual dose refused: %s", esp_err_to_name(e));
             httpd_resp_set_status(req, "409 Conflict");
             return httpd_resp_sendstr(req, pump_reason(e));
         }
-        char msg[48];
-        snprintf(msg, sizeof(msg), "running for %ds", secs);
+        /* Report the resulting REMAINING time rather than what was asked for. They differ whenever
+         * the max-runtime cap clamps the extension, and that is exactly the moment somebody needs
+         * to be told — otherwise a request the device silently trimmed reads as one it honoured. */
+        char msg[64];
+        const uint16_t left = zn_pump_remaining_s();
+        if (extending) snprintf(msg, sizeof(msg), "+%ds — %us left", secs, (unsigned)left);
+        else           snprintf(msg, sizeof(msg), "watering %ds", secs);
         return httpd_resp_sendstr(req, msg);
     }
 
