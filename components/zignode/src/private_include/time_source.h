@@ -66,6 +66,18 @@ void zn_time_from_rtc(uint32_t unix_s);
  * coin cell stays accurate for the next cold boot. */
 void zn_rtc_write(uint32_t unix_s);
 
+/* Is the backup cell keeping time? The chip's VL flag answers it directly: VL set means the RTC
+ * lost power since it was last written, VL clear means it did not. Surfaced because the only other
+ * evidence is one log line at boot, and "did my coin cell work" is the first thing anyone asks
+ * after fitting one — it should not require a serial console to answer. */
+typedef enum {
+    ZN_RTC_ABSENT  = 0,   /* no PCF8563 answered — not built, or not wired          */
+    ZN_RTC_LOST    = 1,   /* present, VL set: battery dead/absent, time not retained */
+    ZN_RTC_HOLDING = 2,   /* present, VL clear: time survived — the cell is working  */
+} zn_rtc_state_t;
+
+zn_rtc_state_t zn_rtc_state(void);
+
 /* Ask the coordinator for the time. Called after joining and on a slow timer; a no-op until
  * the stack is up. Implemented in zigbee_device.c, declared here so the time module owns the
  * schedule rather than scattering it. */

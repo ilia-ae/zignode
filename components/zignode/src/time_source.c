@@ -93,6 +93,9 @@ void zn_time_from_rtc(uint32_t unix_s)
 
 /* Weak default: no RTC in this build. rtc.c provides the strong version when built. */
 __attribute__((weak)) void zn_rtc_write(uint32_t unix_s) { (void)unix_s; }
+/* Weak too: a board with no PCF8563 reports ABSENT rather than failing to link, which keeps the
+ * attribute present on every board and lets one Z2M converter serve them all. */
+__attribute__((weak)) zn_rtc_state_t zn_rtc_state(void) { return ZN_RTC_ABSENT; }
 
 #if CONFIG_ZIGNODE_ENABLE_WIFI
 static void on_sntp(struct timeval *tv)

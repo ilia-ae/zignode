@@ -162,13 +162,22 @@ void zn_iaq_update(uint32_t gas_ohm, uint32_t rh_m1000, bool gas_valid, uint32_t
     /* ---- eCO2 and bVOC ----------------------------------------------------------------------
      * Neither is measured. A MOX film cannot detect CO2 at all — BSEC infers an EQUIVALENT from
      * VOC load, on the empirical correlation that in an occupied room both rise together with
-     * human presence and poor ventilation. Same exponential shape is used here: clean air anchored
-     * at 400 ppm / 0.5 ppm, doubling every 100 IAQ points. Useful as a trend, not as a gas meter. */
-    const float f = exp2f((iaq - 25.0f) / 100.0f);
-    float eco2 = 400.0f * f;
-    float bvoc = 500.0f * f;                                 /* ppb */
+     * human presence and poor ventilation. The same exponential shape is used here.
+     *
+     * The anchor is at IAQ 0, not at IAQ 25, and there is no floor. The first version anchored
+     * 400 ppm at IAQ 25 and then clamped anything below 400 back up to it — which pinned the value
+     * flat for every reading in a clean room, because a clean room sits BELOW 25. It reported a
+     * constant 400 for days while the underlying index moved between 15 and 23. A derived number
+     * that cannot move is worse than no number: it looks like a working sensor.
+     *
+     * 420 ppm because that is roughly outdoor air now, and it is the lowest value this can honestly
+     * claim — indoor air is never cleaner than what comes in through the window. Doubling every 120
+     * IAQ points keeps the familiar bands: ~600 ppm at the top of "good", ~1000 around "lightly
+     * polluted", which is where ventilation advice usually starts. */
+    const float f = exp2f(iaq / 120.0f);
+    float eco2 = 420.0f * f;
+    float bvoc = 500.0f * f;                                 /* ppb; ~0.5 ppm in clean air */
     if (eco2 > 40000.0f) eco2 = 40000.0f;                    /* BSEC's own ceiling */
-    if (eco2 < 400.0f)   eco2 = 400.0f;
     if (bvoc > 1000000.0f) bvoc = 1000000.0f;
 
     s_out.iaq      = (uint16_t)(iaq + 0.5f);

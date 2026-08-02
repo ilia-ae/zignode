@@ -325,7 +325,7 @@ static esp_err_t h_status(httpd_req_t *req)
         }
     }
     if (n > 0 && n < (int)sizeof(buf))
-        n += snprintf(buf + n, sizeof(buf) - (size_t)n, ",\"wifi_held\":%d}", zn_wifi_held() ? 1 : 0);
+        n += snprintf(buf + n, sizeof(buf) - (size_t)n, ",\"wifi_held\":%d,\"rtc_battery\":%d}", zn_wifi_held() ? 1 : 0, (int)zn_rtc_state());
 
     /* snprintf returns what it WOULD have written. Sending that length would read past the
      * buffer, so clamp — a truncated status is a bug to notice, not a memory read to ship. */

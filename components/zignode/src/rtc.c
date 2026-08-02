@@ -29,6 +29,13 @@ static const char *TAG = "rtc";
 
 static i2c_master_dev_handle_t s_dev;
 
+/* What the coin cell is doing, which is otherwise only visible as a log line at boot — and the one
+ * question somebody who has just fitted a battery actually asks. Set on every read/write, because
+ * VL is cleared by a write and a cell that has since died only shows up on the next cold start. */
+static zn_rtc_state_t s_state = ZN_RTC_ABSENT;
+
+zn_rtc_state_t zn_rtc_state(void) { return s_state; }
+
 static inline int bcd2dec(uint8_t b) { return (b >> 4) * 10 + (b & 0x0F); }
 static inline uint8_t dec2bcd(int d)  { return (uint8_t)(((d / 10) << 4) | (d % 10)); }
 
@@ -76,10 +83,14 @@ static esp_err_t rtc_init(void)
      * timestamp downstream would be wrong — so refuse rather than seed garbage. A later Zigbee or
      * SNTP sync calls zn_rtc_write(), which clears VL and makes the RTC useful again. */
     if (b[0] & VL_FLAG) {
+        s_state = ZN_RTC_LOST;
         ESP_LOGW(TAG, "clock integrity lost (VL set, read %04d-%02d-%02d %02d:%02d:%02d) — "
                       "battery dead/absent; NOT seeding the clock", year, mon, day, hour, min, sec);
         return ESP_ERR_INVALID_STATE;
     }
+    /* VL clear means the chip has been powered CONTINUOUSLY since it was last set — which, across a
+     * mains outage, is exactly the proof that the coin cell is doing its job. */
+    s_state = ZN_RTC_HOLDING;
 
     /* BCD from a flaky read can also be out of range without VL being set. zn_ymd_to_unix() does
      * pure arithmetic and would happily convert day 32, so range-check before trusting it. */

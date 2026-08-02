@@ -139,6 +139,14 @@
  * CONFIG_ZIGNODE_MDNS_HOST and changing it is a rebuild. */
 #define ATTR_MDNS_HOST        0x005D
 
+/* u8, RO: is the RTC's backup cell keeping time — 0 absent, 1 lost (VL set), 2 holding.
+ *
+ * Reported because the alternative is inferring it: a working cell shows up only as time_source
+ * reading RTC after a cold start, and a dead one as the clock silently starting from nothing. The
+ * chip answers the question directly via VL, so pass the answer on rather than make somebody
+ * reconstruct it. */
+#define ATTR_RTC_STATE        0x005E
+
 #define ATTR_ZED_POLL_S       0x0054  /* u16, RW */
 
 /* Web panel, controlled from Zigbee so a device you cannot browse to is still configurable.

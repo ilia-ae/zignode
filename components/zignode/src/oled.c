@@ -564,7 +564,16 @@ static void page_clock(void)
     } else {
         kvi(1, IC_WARN, "date", "no clock");
     }
-    kvw(2, SRC_IC[s], "source", "%s", SRC[s]);
+    /* The coin cell rides on the SOURCE row rather than taking one of its own: it is the thing that
+     * makes "RTC" possible, and six rows are already spoken for. Shown only where a clock chip
+     * answered — on a board without one the parenthesis would be noise about absent hardware.
+     * There is no voltage to show: the PCF8563 has no ADC and no battery register, only the VL bit
+     * that says whether power was lost since the last write. That bit IS the answer, and pretending
+     * to a number would be inventing precision the chip does not have. */
+    const zn_rtc_state_t bat = zn_rtc_state();
+    if (bat == ZN_RTC_ABSENT) kvw(2, SRC_IC[s], "source", "%s", SRC[s]);
+    else kvw(2, bat == ZN_RTC_LOST ? IC_WARN : SRC_IC[s], "source", "%s (bat %s)", SRC[s],
+             bat == ZN_RTC_HOLDING ? "ok" : "dead");
     char b[12]; dur(b, sizeof(b), zn_time_age_s());
     kvi(3, IC_HOUR, "synced", "%s ago", b);
     uint32_t zb = 0, sn = 0; int32_t off = 0, utc = 0;

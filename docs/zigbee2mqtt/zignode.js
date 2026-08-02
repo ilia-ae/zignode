@@ -38,6 +38,29 @@ const exposes = require('zigbee-herdsman-converters/lib/exposes');
 const e = exposes.presets;
 const ea = exposes.access;
 
+/* Numeric states rendered as words. The legend used to live in each description, which means
+ * every reader decodes '2' by hand every time they look — and Home Assistant automations end up
+ * comparing magic numbers. The device keeps sending the number; only the presentation changes. */
+const STATE_WORDS = {
+    rtc_battery: ["no clock chip", "lost (dead/absent cell)", "holding"],
+    wifi_state: ["off", "connecting", "connected", "refused (pump running)", "failed", "not built in"],
+    engine_state: ["idle", "pulsing", "soaking", "standing down (manual run)"],
+    moisture_source: ["on-board ADC", "written by HA", "bound Zigbee sensor"],
+    rule_trigger: ["disabled", "time of day", "every N minutes", "moisture below", "on demand"],
+    rule_action: ["nothing", "single pulse", "soak loop"],
+    env_state: ["no sensor", "warming up", "live"],
+    voice_state: ["not built in", "listening", "port open, silent"],
+    iaq_accuracy: ["unreliable", "low (burn-in)", "medium (calibrating)", "high"],
+    time_source: ["none", "Zigbee", "SNTP", "RTC"],
+};
+const wordOf = (prop, v) => {
+    const t = STATE_WORDS[prop];
+    // Out of range means the firmware grew a state this converter has not learned yet; show the
+    // raw value rather than nothing, so a newer device is legible instead of blank.
+    return t && t[v] !== undefined ? t[v] : String(v);
+};
+
+
 /* ---- device icons -------------------------------------------------------------------------
  * Embedded as data URIs rather than referenced by path, because an external converter is a single
  * file people drop into external_converters/ — a relative path would resolve against whatever
@@ -139,7 +162,8 @@ const ATTRS = [
     // a capability the device has always had.
     {prop: 'wifi_window',       id: 0x0050, type: T.U16, access: 'SET', cat: 'config', unit: 'min', min: 0, max: 65535, desc: 'Bring Wi-Fi up for N minutes so the device is reachable over HTTP, then shut it down again. 0 closes it now; 65535 HOLDS it open with no timer, which also means nothing will ever close it for you. Refused while the pump is running, and Zigbee is less reliable while it is open'},
     {prop: 'wifi_state',        id: 0x0051, type: T.U8,  access: 'STATE_GET', cat: 'diagnostic', desc: '0 off, 1 connecting, 2 connected, 3 refused (pump was running), 4 failed, 5 not built in'},
-    {prop: 'wifi_ip4',          id: 0x0052, type: T.U32, access: 'STATE_GET', cat: 'diagnostic', desc: 'IPv4 as a raw 32-bit word — the readable form is wifi_ip, derived from this'},
+    {prop: 'wifi_ip4',          id: 0x0052, type: T.U32, access: 'STATE_GET', hidden: true, desc: 'IPv4 as a raw 32-bit word. Read but NOT exposed: wifi_ip carries the readable form, and showing both put a nine-digit number in the card next to it'},
+    {prop: 'rtc_battery',       id: 0x005E, type: T.U8, access: 'STATE_GET', cat: 'diagnostic', desc: 'Backup coin cell for the on-board clock. "holding" means the time survived the last power loss, which is the proof the cell works; "lost" means it did not'},
     {prop: 'mdns_host',         id: 0x005D, type: T.STR, access: 'STATE_GET', cat: 'diagnostic', desc: 'The name the web panel answers to, e.g. zignode.local. Stable across DHCP leases, which the address is not'},
     {prop: 'wifi_window_left',  id: 0x0053, type: T.U16, access: 'STATE_GET', cat: 'diagnostic', unit: 'min', desc: 'Minutes before the window closes itself'},
     {prop: 'web_panel',         id: 0x0055, type: T.U8,  access: 'ALL', cat: 'config', min: 0, max: 1, desc: 'Start (1) or stop (0) the web panel RIGHT NOW. Transient — what happens after a reconnect is web_autostart'},
@@ -251,7 +275,7 @@ const convertPumpConfig = (model, msg) => {
             continue;
         }
         const a = byId[String(id)];
-        if (a) result[a.prop] = v;
+        if (a) result[a.prop] = STATE_WORDS[a.prop] ? wordOf(a.prop, v) : v;
         // The word rides along with every report of the id, so a spoken phrase reaches Home
         // Assistant as one message and can be used as an automation trigger directly.
         if (id === ASR_LAST_ID) result.voice_command = asrWord(v);
@@ -424,13 +448,14 @@ const tzRuleWrite = {
 // `sensors` is true only for the board that can carry the ENV Pro and Unit ASR; see the `exp`
 // note on ATTRS for why the split is here and not in the firmware.
 const configExposesFor = (sensors) => {
-    const list = ATTRS.filter((a) => sensors || !a.exp).map((a) => {
-        let x = a.type === T.STR ? e.text(a.prop, ea[a.access])
-                                 : e.numeric(a.prop, ea[a.access]);
+    const list = ATTRS.filter((a) => (sensors || !a.exp) && !a.hidden).map((a) => {
+        let x = STATE_WORDS[a.prop] ? e.enum(a.prop, ea[a.access], STATE_WORDS[a.prop])
+              : a.type === T.STR    ? e.text(a.prop, ea[a.access])
+                                    : e.numeric(a.prop, ea[a.access]);
         x = x.withDescription(a.desc);
-        if (a.unit !== undefined) x = x.withUnit(a.unit);
-        if (a.min !== undefined) x = x.withValueMin(a.min);
-        if (a.max !== undefined) x = x.withValueMax(a.max);
+        if (a.unit !== undefined && !STATE_WORDS[a.prop]) x = x.withUnit(a.unit);
+        if (a.min !== undefined && !STATE_WORDS[a.prop]) x = x.withValueMin(a.min);
+        if (a.max !== undefined && !STATE_WORDS[a.prop]) x = x.withValueMax(a.max);
         if (a.cat) x = x.withCategory(a.cat);
         return x;
     });

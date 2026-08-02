@@ -251,6 +251,16 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     uint8_t  u8;
     const uint8_t RW = ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE;
     const uint8_t RO = ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY;
+    /* RP: read-only AND reportable. Only the handful of values that actually MOVE get it, because
+     * the flag is what lets the coordinator ask for reports at all — and once it can, every marked
+     * attribute is airtime. Configuration attributes are deliberately left plain RO: nothing changes
+     * them but a write, and the writer already knows.
+     *
+     * This is why the sensor entities read as unknown until somebody presses refresh: without the
+     * flag there is no reporting to configure, so the ONLY way a value ever reaches Home Assistant
+     * is a manual read — and the converter's one-shot read at interview time silently gives up on
+     * the later chunks over a 5-second-poll End Device link. */
+    const uint8_t RP = ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING;
 
     u16 = zn_settings()->max_runtime_s;  esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MAX_RUNTIME_S,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u16 = zn_settings()->min_off_time_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MIN_OFF_TIME_S,  ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
@@ -260,7 +270,7 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u16 = zn_settings()->auto_duration_s; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_AUTO_DURATION_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u16 = zn_settings()->moist_raw_air;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_AIR,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
     u16 = zn_settings()->moist_raw_water; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_RAW_WATER, ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u8  = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_STATUS_FLAGS,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
     u8  = (uint8_t)zn_settings()->mode;   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_MODE,        ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IR_NEC,           ESP_ZB_ZCL_ATTR_TYPE_U32, RW, &u32);
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_PUMP_PULSE_S,     ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
@@ -269,10 +279,10 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
         zn_wp_program_t pr; zn_wp_get(&pr);
         u8  = 0xFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_EXT_MOISTURE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RW, &u8);
         u8  = 0xFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_AGE_MIN,   ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
-        u8  = 0xFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_EFFECTIVE, ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+        u8  = 0xFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_EFFECTIVE, ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
         u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MOIST_SOURCE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
-        u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENGINE_STATE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
-        u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENGINE_VETO,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+        u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENGINE_STATE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
+        u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENGINE_VETO,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
         u16 = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TODAY_RUN_S,     ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
         u8  = 0;    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TODAY_RUNS,      ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
 
@@ -316,7 +326,7 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     /* Wi-Fi maintenance window. Declared on BOTH boards so one converter serves both: on the
      * H2 the state simply reads ZN_WIFI_DISABLED and a write is rejected. */
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_WINDOW,   ESP_ZB_ZCL_ATTR_TYPE_U16, RW, &u16);
-    u8  = (uint8_t)zn_wifi_state();   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_STATE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u8  = (uint8_t)zn_wifi_state();   esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_STATE,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
     u32 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_IP4,      ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
     u16 = 0;                          esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_LEFT_MIN, ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
 #if defined(CONFIG_ZB_ZED)
@@ -347,23 +357,24 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
      * presence attributes instead of answering "unsupported attribute" through the whole block.
      * The measurement clusters on EP_CLIMATE are the ones that appear and disappear with the unit,
      * because an ENDPOINT is interview-cached and an attribute is not. */
-    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_CLIMATE_STATE,   ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
-    u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_GAS_OHM,         ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_CLIMATE_STATE,   ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
+    u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_GAS_OHM,         ESP_ZB_ZCL_ATTR_TYPE_U32, RP, &u32);
     u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_BASE_OHM,    ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
-    u16 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_INDEX,       ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
-    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_ACCURACY,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u16 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_INDEX,       ESP_ZB_ZCL_ATTR_TYPE_U16, RP, &u16);
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_ACCURACY,    ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
     u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_BVOC_PPB,        ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
     u16 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_WARMUP_S,    ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
     u16 = 0xFFFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_IAQ_AGE_S,       ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
     u16 = 0xFFFF; esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ENV_AGE_S,       ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
 
-    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_STATE,       ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
-    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_LAST_ID,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_STATE,       ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_LAST_ID,     ESP_ZB_ZCL_ATTR_TYPE_U8,  RP, &u8);
     u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_COUNT,       ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
     u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_AGE_S,       ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
     u32 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_STRAY,       ESP_ZB_ZCL_ATTR_TYPE_U32, RO, &u32);
     u16 = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_WAKE_LEFT_S, ESP_ZB_ZCL_ATTR_TYPE_U16, RO, &u16);
     u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_WAKE_GATED,  ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
+    u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_RTC_STATE, ESP_ZB_ZCL_ATTR_TYPE_U8, RP, &u8);
 
     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TZ, ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING, RW, s_tz_zcl);
     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MDNS_HOST, ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING,
@@ -378,7 +389,7 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u8 = 0;       esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_HELD, ESP_ZB_ZCL_ATTR_TYPE_U8, RO, &u8);
     {   /* s8, so a signed dBm survives the wire as a negative number rather than as 181 */
         int8_t s8 = 0;
-        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_RSSI, ESP_ZB_ZCL_ATTR_TYPE_S8, RO, &s8);
+        esp_zb_custom_cluster_add_custom_attr(cl, ATTR_WIFI_RSSI, ESP_ZB_ZCL_ATTR_TYPE_S8, RP, &s8);
     }
 
     return cl;
@@ -637,6 +648,11 @@ static esp_zb_ep_list_t *build_endpoints(void)
 #define CLIMATE_REPORT_MIN_S   CONFIG_ZIGNODE_ENVPRO_INTERVAL_S
 #define CLIMATE_REPORT_MAX_S   (CONFIG_ZIGNODE_ENVPRO_INTERVAL_S * 10)
 #endif
+/* Throttle and heartbeat for the 0xFC00 diagnostics — see the FC00_REP table for why these two
+ * numbers are the whole traffic budget for the custom cluster. */
+#define FC00_REPORT_MIN_S     60
+#define FC00_REPORT_MAX_S    900
+
 #define DEVTEMP_REPORT_MIN_S   60
 #define DEVTEMP_REPORT_MAX_S   600
 /* Create a binding on THIS device (src EP/cluster -> coordinator) so autonomous attribute
@@ -796,7 +812,52 @@ static void configure_reporting(void)
         },
     };
     esp_zb_zcl_update_reporting_info(&rep_co2);
-#endif /* CONFIG_ZIGNODE_ENABLE_ENVPRO && BOARD_HAS_I2C */
+#endif
+
+    /* ---- the 0xFC00 diagnostics that MOVE -------------------------------------------------
+     * The device reports these itself. It has to: without a reporting entry the only way a value
+     * ever reaches Home Assistant is somebody pressing refresh, because the converter's one-shot
+     * read at interview time gives up silently on its later chunks over a 5-second-poll End Device
+     * link — which is exactly how the climate, air and voice entities sat at "unknown" while the
+     * values were sitting on the device the whole time, readable on demand.
+     *
+     * The list is short ON PURPOSE. Every entry here is airtime on a radio this node already shares
+     * with Wi-Fi, so it holds only values that change by themselves; anything a write changes is
+     * left plain read-only, because whoever wrote it already knows.
+     *
+     * min_interval is the throttle and max_interval the heartbeat: at most one report per attribute
+     * per minute no matter how fast it moves, and one every quarter of an hour even if it does not,
+     * so Home Assistant can tell "unchanged" from "gone". delta 0 means report on any change, which
+     * is what a state wants — a state that moved by "less than the threshold" is still a different
+     * state. The self-bind is not optional: the coordinator's own binding does not survive a power
+     * cycle, and without one a report has nowhere to go. */
+    static const struct { uint16_t attr; uint16_t delta; } FC00_REP[] = {
+        { ATTR_STATUS_FLAGS,    0 },   { ATTR_ENGINE_STATE,   0 },
+        { ATTR_ENGINE_VETO,     0 },   { ATTR_MOIST_EFFECTIVE, 2 },   /* 2 % — ADC noise is ~1 % */
+        { ATTR_CLIMATE_STATE,   0 },   { ATTR_GAS_OHM,     2000 },    /* the film wanders; 2 kohm */
+        { ATTR_IAQ_INDEX,       5 },   { ATTR_IAQ_ACCURACY,   0 },
+        { ATTR_ASR_STATE,       0 },   { ATTR_ASR_LAST_ID,    0 },    /* every word, it is a trigger */
+        { ATTR_WIFI_STATE,      0 },   { ATTR_WIFI_RSSI,      3 },    /* 3 dBm; RSSI is never still */
+        { ATTR_RTC_STATE,       0 },
+    };
+    selfbind_to_coordinator(EP_PUMP, PUMP_CFG_CLUSTER_ID);
+    for (size_t i = 0; i < sizeof(FC00_REP) / sizeof(FC00_REP[0]); i++) {
+        esp_zb_zcl_reporting_info_t rep = {
+            .direction    = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
+            .ep           = EP_PUMP,
+            .cluster_id   = PUMP_CFG_CLUSTER_ID,
+            .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+            .attr_id      = FC00_REP[i].attr,
+            .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+            .manuf_code   = ESP_ZB_ZCL_ATTR_NON_MANUFACTURER_SPECIFIC,
+            .u.send_info  = {
+                .min_interval = FC00_REPORT_MIN_S, .max_interval = FC00_REPORT_MAX_S,
+                .def_min_interval = FC00_REPORT_MIN_S, .def_max_interval = FC00_REPORT_MAX_S,
+                .delta.u16 = FC00_REP[i].delta,
+            },
+        };
+        esp_zb_zcl_update_reporting_info(&rep);
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -856,6 +917,9 @@ static void zb_publish_serial(void)
  * attribute asserting a setting the device never took. */
 static void zb_publish_tz(void)
 {
+    uint8_t rtc_st = (uint8_t)zn_rtc_state();
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+                                 ATTR_RTC_STATE, &rtc_st, false);
     zcl_str(s_tz_zcl, sizeof(s_tz_zcl), zn_time_tz(), "\x04" "UTC0");   /* builtin is pre-prefixed */
     esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
                                  ATTR_TZ, s_tz_zcl, false);
@@ -1437,14 +1501,29 @@ static esp_err_t on_ota_value(const esp_zb_zcl_ota_upgrade_value_message_t *msg)
     }
     switch (msg->upgrade_status) {
     case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_START:
-        /* Never take an image while water is flowing. The update lands via a reboot, and a
-         * reset leaves the relay's active-LOW line floating rather than driven off, so the
-         * pump could keep running across the restart. Refusing is kinder than cutting a
-         * watering cycle short — the coordinator can offer the image again in a moment. */
+        /* STOP the pump rather than refuse, matching the web path. The premise is unchanged and
+         * still the reason this check exists: the update lands via a reboot, and a reset leaves the
+         * relay's active-LOW line floating rather than driven off, so an image taken mid-cycle could
+         * leave the pump running across the restart.
+         *
+         * What changed is the conclusion. Refusing sounded kinder — the coordinator can offer the
+         * image again in a moment — but it means a node whose pump is stuck ON cannot be updated
+         * over the air at all, which is exactly when the update is most likely to be the fix, and
+         * the one situation where nobody wants to walk to the plant with a USB cable. Cutting a
+         * watering cycle short costs a few seconds of water; refusing can cost the whole pot.
+         *
+         * Stopping happens BEFORE esp_ota_begin(), so the pump is already down no matter where the
+         * transfer then fails. The lock below then holds it down for the rest of the download. */
         if (zn_pump_is_on()) {
-            ESP_LOGW(TAG, "OTA refused: pump is running");
-            zn_event_log_add(EVT_OTA, ZN_OTA_EVT_REFUSED);
-            return ESP_FAIL;
+            if (zn_pump_set(false) != ESP_OK) {
+                /* It would not stop. Rebooting now is the one action guaranteed to make that worse,
+                 * so this is the case that still refuses — a fault, not a policy. */
+                ESP_LOGE(TAG, "OTA refused: the pump is running and will not stop");
+                zn_event_log_add(EVT_OTA, ZN_OTA_EVT_REFUSED);
+                return ESP_FAIL;
+            }
+            ESP_LOGW(TAG, "OTA: pump forced OFF before accepting the image");
+            zn_event_log_add(EVT_PUMP_OFF, 0);
         }
         if (s_ota_handle) { esp_ota_abort(s_ota_handle); s_ota_handle = 0; }  /* stalled attempt */
         s_ota_pro_len = 0; s_ota_remaining = 0;
