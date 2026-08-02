@@ -90,6 +90,11 @@ static zn_zb_identity_t s_id;          /* resolved identity; zeroed = built-in d
 #define ZB_TZ_MAX_CHARS   39    /* == sizeof(s_tz) - 1 in time_source.c — what we ACCEPT   */
 #define ZB_TZ_CAP_CHARS   254   /* largest ZCL character string — what we must SURVIVE     */
 static char s_tz_zcl[1 + ZB_TZ_CAP_CHARS + 1];
+/* Same capacity as the zone for the same reason, even though this one is READ-only: the hazard
+ * documented above is in ZBOSS's write path, which memcpys before anything of ours runs, and
+ * "read-only" is a flag we would be trusting it to check first. Sizing to survive costs 254 bytes
+ * of BSS and removes the need to be right about that. */
+static char s_mdns_zcl[1 + ZB_TZ_CAP_CHARS + 1];
 
 static void zcl_str(char *dst, size_t cap, const char *s, const char *builtin)
 {
@@ -361,6 +366,8 @@ static esp_zb_attribute_list_t *create_cfg_cluster(void)
     u8  = 0;      esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ASR_WAKE_GATED,  ESP_ZB_ZCL_ATTR_TYPE_U8,  RO, &u8);
 
     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_TZ, ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING, RW, s_tz_zcl);
+    esp_zb_custom_cluster_add_custom_attr(cl, ATTR_MDNS_HOST, ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING,
+                                          RO, s_mdns_zcl);
     u8 = zn_board_antenna_external() ? 1 : 0;
     esp_zb_custom_cluster_add_custom_attr(cl, ATTR_ANTENNA_EXT,   ESP_ZB_ZCL_ATTR_TYPE_U8, RW, &u8);
     u8 = zn_oled_flipped()  ? 1 : 0;
@@ -852,6 +859,23 @@ static void zb_publish_tz(void)
     zcl_str(s_tz_zcl, sizeof(s_tz_zcl), zn_time_tz(), "\x04" "UTC0");   /* builtin is pre-prefixed */
     esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
                                  ATTR_TZ, s_tz_zcl, false);
+
+    /* ".local" is appended here rather than left to the reader: the attribute is meant to be
+     * copy-pasteable into a browser, and a bare hostname is not.
+     *
+     * The #if is load-bearing, not tidiness: CONFIG_ZIGNODE_MDNS_HOST only exists in a Wi-Fi build,
+     * so on the H2 this does not compile — which is how the H2 build caught it. The attribute is
+     * still registered there, reporting empty, because one converter serves every board and an
+     * absent attribute reads as a broken device rather than as one without a panel. */
+#if CONFIG_ZIGNODE_ENABLE_WIFI
+    char host[64];
+    snprintf(host, sizeof(host), "%s.local", CONFIG_ZIGNODE_MDNS_HOST);
+    zcl_str(s_mdns_zcl, sizeof(s_mdns_zcl), host, "\x00");
+#else
+    zcl_str(s_mdns_zcl, sizeof(s_mdns_zcl), "", "\x00");
+#endif
+    esp_zb_zcl_set_attribute_val(EP_PUMP, PUMP_CFG_CLUSTER_ID, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+                                 ATTR_MDNS_HOST, s_mdns_zcl, false);
 }
 
 /* Mirror the optional peripherals onto the wire: the 0x0060/0x0070/0x007C diagnostics on every
@@ -1723,6 +1747,9 @@ esp_err_t zn_zigbee_device_start(const zn_zb_identity_t *id)
     /* The full-capacity filler s_tz_zcl documents. This value — not the check in on_set_attr, which
      * the stack only reaches after it has already committed the write — is what sizes the buffer a
      * coordinator's write memcpy's into. */
+    s_mdns_zcl[0] = (char)ZB_TZ_CAP_CHARS;
+    memset(s_mdns_zcl + 1, ' ', ZB_TZ_CAP_CHARS);
+    s_mdns_zcl[1 + ZB_TZ_CAP_CHARS] = '\0';
     s_tz_zcl[0] = (char)ZB_TZ_CAP_CHARS;
     memset(s_tz_zcl + 1, ' ', ZB_TZ_CAP_CHARS);
     s_tz_zcl[1 + ZB_TZ_CAP_CHARS] = '\0';

@@ -130,6 +130,15 @@
 /* End Device only: how often we poll the parent, in SECONDS. Lets the rate be tuned against a
  * live network without reflashing; not persisted, so a reboot returns to the Kconfig value.
  * Ignored (UNSUPPORTED) on a Router build. */
+/* Character string, RO: the name the panel answers to, e.g. "zignode.local".
+ *
+ * The IP alone is not enough to reach this device and never was: it is a DHCP lease that moves, and
+ * the panel only exists while the Wi-Fi window is open, so by the time somebody reads a stale
+ * address it is often someone else's. The mDNS name is the stable half of that pair, and it is the
+ * thing a person actually types. Reported rather than configured — it comes from
+ * CONFIG_ZIGNODE_MDNS_HOST and changing it is a rebuild. */
+#define ATTR_MDNS_HOST        0x005D
+
 #define ATTR_ZED_POLL_S       0x0054  /* u16, RW */
 
 /* Web panel, controlled from Zigbee so a device you cannot browse to is still configurable.

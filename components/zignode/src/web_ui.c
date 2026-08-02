@@ -188,7 +188,15 @@ static esp_err_t h_status(httpd_req_t *req)
                           ? PHYN[(int)negphy]
                           : (assoc ? (ap.phy_11ax ? "11ax?" : ap.phy_11n ? "11n" : "11g") : "-");
 
-    char buf[4096];
+    /* STATIC, not on the stack. esp_http_server runs one task, and this handler cannot re-enter,
+     * so a shared buffer is safe — whereas 4 KB of locals was not: the task gets 6 KB total (below),
+     * and vsnprintf alone takes well over a kilobyte of it on RISC-V, on top of every getter's frame.
+     *
+     * It ran at 3072 and broke the moment the buffer grew with the climate/voice fields: the panel's
+     * root still served fine while /api/status returned NOTHING — no error, no log, an empty body on
+     * a healthy socket. Worth naming because a request that dies from stack exhaustion looks exactly
+     * like a network problem, and that is where the hours go. */
+    static char buf[4096];
     int n = snprintf(buf, sizeof(buf),
         "{\"version\":\"%s\",\"app_sha\":\"%s\",\"idf_ver\":\"%s\",\"epoch_ms\":%llu,"
         "\"pump\":%d,\"automation\":%d,\"engine\":%d,\"veto\":%d,"
@@ -825,7 +833,8 @@ esp_err_t zn_web_start(void)
     cfg.max_open_sockets  = 7;    /* must leave lwip room for SNTP, ping and the listener */
     cfg.linger_timeout    = 2;
     cfg.max_uri_handlers = 14;
-    cfg.stack_size       = 6144;           /* the OTA handler does flash work */
+    cfg.stack_size       = 8192;           /* OTA does flash work; the JSON builders use
+                                            * vsnprintf, which is over a kilobyte by itself */
     cfg.recv_wait_timeout = 15;            /* a 1 MB upload over a shared radio is not instant */
     cfg.send_wait_timeout = 15;
 
