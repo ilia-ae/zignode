@@ -23,7 +23,7 @@ jobs:
           - { board: xiao_c6,     target: esp32c6 }
           - { board: xiao_c6_exp, target: esp32c6 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Builds via tools/build_board.sh <board> inside the official IDF docker (toolchain + the
       # component manager for managed deps). Each board is a separate job -> never concurrent,
       # so the shared managed_components/ can't corrupt.
@@ -39,7 +39,7 @@ jobs:
     name: host tests (no hardware)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - name: RTC date math
@@ -56,7 +56,7 @@ jobs:
     # job reported green while all three failed — pre-commit, eslint and 3112 clang-format
     # violations — and a green check that cannot fail is worse than no check at all.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0                    # the clang-format step diffs against the base commit
       - uses: actions/setup-python@v5
