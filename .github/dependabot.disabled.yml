@@ -1,3 +1,5 @@
+# Disabled by owner on 2026-12-03: dependency checks and updates run locally.
+# Archived configuration; do not restore the active Dependabot filename.
 # SPDX-License-Identifier: MIT
 version: 2
 updates:
