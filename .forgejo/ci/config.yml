@@ -1,0 +1,18 @@
+# The home CI of this repository (the home Forgejo): ci-check runs these checks, one step each in
+# .forgejo/workflows/ci.yml. ci-check is in the CI image (proxmox: ansible/files/forgejo/ci-image/ci-check);
+# its --help tells this format.
+# known: what failed before CI, per check and file, with the reason. CI fails only on a new failure; a listed
+# file that passes now is pointed out — then remove it from the list. lint_baseline: ansible-lint findings per
+# file and rule; CI fails when a count grows. tests: run only from this list, never found by file name.
+# ansible-syntax and ansible-lint run the repository's code: only with options.ansible.reviewed, written by hand.
+# Written by "ci-check --baseline" on 2026-12-22.
+version: 1
+checks:
+  - python
+  - shell
+  - js
+tests: []
+known: {}
+uncovered:
+  node: 'npm ci + npm test (package.json: 1; scripts not read)'
+  lang-c: 'C: build / lint (files: 59) — the tool to choose'
