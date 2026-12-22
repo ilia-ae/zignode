@@ -1,0 +1,96 @@
+{
+ "schema": 1,
+ "repository": "github/zignode",
+ "commit": "95ea7cb2d7b49fb6625182517af7df580cb0243e",
+ "ref": "refs/heads/main",
+ "event": "workflow_dispatch",
+ "actor": "automation",
+ "workflow": "ci",
+ "job": "checks",
+ "run": {
+  "number": "1",
+  "attempt": "1",
+  "url": "https://forgejo-ha.ilia.ae/github/zignode/actions/runs/1"
+ },
+ "runner": "",
+ "tools": {
+  "image": "localhost/ci-ansible:7ba16242b851",
+  "python": "3.13.18",
+  "ansible-core": "2.18.20",
+  "ansible-lint": "26.11.1",
+  "shellcheck": "0.10.0"
+ },
+ "started": "2026-12-22T09:21:34Z",
+ "finished": "2026-12-22T09:21:36Z",
+ "signature": {
+  "required": false,
+  "status": "unchecked",
+  "detail": "signed, but CI_ALLOWED_SIGNERS is empty",
+  "commits_checked": 1,
+  "signers": [],
+  "not_good": [
+   {
+    "commit": "95ea7cb2d7b49fb6625182517af7df580cb0243e",
+    "status": "unchecked",
+    "author": "fedora.ilia.ae <fedora@ilia.ae>",
+    "subject": "Home CI: checks of this repository on the home Forgejo (ci-check: python, shell,"
+   }
+  ],
+  "range_note": "not a push: the commit itself",
+  "ok": true
+ },
+ "checks": [
+  {
+   "name": "python",
+   "command": "ci-check python",
+   "cwd": ".",
+   "exit_code": 0,
+   "result": "pass",
+   "seconds": 0.1,
+   "tail": [
+    "── python: 5 files",
+    "ok    test/host/test_registry_order.py",
+    "ok    tools/gen_status_fixture.py",
+    "ok    tools/make_ota.py",
+    "ok    tools/serial_read.py",
+    "ok    tools/stage_pending_verify.py",
+    "python: 5 files, 0 new failures"
+   ]
+  },
+  {
+   "name": "shell",
+   "command": "ci-check shell",
+   "cwd": ".",
+   "exit_code": 0,
+   "result": "pass",
+   "seconds": 0.2,
+   "tail": [
+    "── shell: 6 files",
+    "ok    docs/assets/make_device_icons.sh",
+    "ok    flash.sh",
+    "ok    monitor.sh",
+    "ok    test/host/run.sh",
+    "ok    tools/build_board.sh",
+    "ok    tools/publish_wiki.sh",
+    "shell: 6 files, 0 new failures"
+   ]
+  },
+  {
+   "name": "js",
+   "command": "ci-check js",
+   "cwd": ".",
+   "exit_code": 0,
+   "result": "pass",
+   "seconds": 0.2,
+   "tail": [
+    "── js: 3 files",
+    "ok    docs/zigbee2mqtt/zignode.js",
+    "ok    eslint.config.js",
+    "ok    tools/check_web.js",
+    "js: 3 files, 0 new failures"
+   ]
+  }
+ ],
+ "result": "pass",
+ "reasons": []
+}
