@@ -11,8 +11,12 @@ checks:
   - python
   - shell
   - js
-tests: []
+  - tests
 known: {}
+tests:
+  - path: test/host/test_registry_order.py
+    timeout: 60
+    runner: python
 uncovered:
   node: 'npm ci + npm test (package.json: 1; scripts not read)'
   lang-c: 'C: build / lint (files: 59) — the tool to choose'

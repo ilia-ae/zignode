@@ -53,6 +53,10 @@ jobs:
         if: ${{ !cancelled() && steps.sig.outputs.ok == 'true' }}
         run: ci-report run js -- ci-check js
 
+      - name: Tests
+        if: ${{ !cancelled() && steps.sig.outputs.ok == 'true' }}
+        run: ci-report run tests -- ci-check tests
+
       - name: Report to the branch ci-reports
         if: always()
         env:
