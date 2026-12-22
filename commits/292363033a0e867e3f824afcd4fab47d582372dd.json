@@ -1,0 +1,113 @@
+{
+ "schema": 1,
+ "repository": "github/zignode",
+ "commit": "292363033a0e867e3f824afcd4fab47d582372dd",
+ "ref": "refs/heads/main",
+ "event": "push",
+ "actor": "automation",
+ "workflow": "ci",
+ "job": "checks",
+ "run": {
+  "number": "2",
+  "attempt": "1",
+  "url": "https://forgejo-ha.ilia.ae/github/zignode/actions/runs/2"
+ },
+ "runner": "",
+ "tools": {
+  "image": "localhost/ci-ansible:7ba16242b851",
+  "python": "3.13.18",
+  "ansible-core": "2.18.20",
+  "ansible-lint": "26.11.1",
+  "shellcheck": "0.10.0"
+ },
+ "started": "2026-12-22T09:36:03Z",
+ "finished": "2026-12-22T09:36:05Z",
+ "signature": {
+  "required": false,
+  "status": "unchecked",
+  "detail": "signed, but CI_ALLOWED_SIGNERS is empty",
+  "commits_checked": 1,
+  "signers": [],
+  "not_good": [
+   {
+    "commit": "292363033a0e867e3f824afcd4fab47d582372dd",
+    "status": "unchecked",
+    "author": "fedora.ilia.ae <fedora@ilia.ae>",
+    "subject": "Home CI: the reviewed tests and Ansible run too (ci-check: python, shell, js, te"
+   }
+  ],
+  "range_note": null,
+  "ok": true
+ },
+ "checks": [
+  {
+   "name": "python",
+   "command": "ci-check python",
+   "cwd": ".",
+   "exit_code": 0,
+   "result": "pass",
+   "seconds": 0.1,
+   "tail": [
+    "── python: 5 files",
+    "ok    test/host/test_registry_order.py",
+    "ok    tools/gen_status_fixture.py",
+    "ok    tools/make_ota.py",
+    "ok    tools/serial_read.py",
+    "ok    tools/stage_pending_verify.py",
+    "python: 5 files, 0 new failures"
+   ]
+  },
+  {
+   "name": "shell",
+   "command": "ci-check shell",
+   "cwd": ".",
+   "exit_code": 0,
+   "result": "pass",
+   "seconds": 0.2,
+   "tail": [
+    "── shell: 6 files",
+    "ok    docs/assets/make_device_icons.sh",
+    "ok    flash.sh",
+    "ok    monitor.sh",
+    "ok    test/host/run.sh",
+    "ok    tools/build_board.sh",
+    "ok    tools/publish_wiki.sh",
+    "shell: 6 files, 0 new failures"
+   ]
+  },
+  {
+   "name": "js",
+   "command": "ci-check js",
+   "cwd": ".",
+   "exit_code": 0,
+   "result": "pass",
+   "seconds": 0.2,
+   "tail": [
+    "── js: 3 files",
+    "ok    docs/zigbee2mqtt/zignode.js",
+    "ok    eslint.config.js",
+    "ok    tools/check_web.js",
+    "js: 3 files, 0 new failures"
+   ]
+  },
+  {
+   "name": "tests",
+   "command": "ci-check tests",
+   "cwd": ".",
+   "exit_code": 0,
+   "result": "pass",
+   "seconds": 0.1,
+   "tail": [
+    "── tests: 1 files",
+    "── test/host/test_registry_order.py",
+    "  registry order: event_log -> status_led -> moisture -> watering_engine -> button -> ir -> rtc -> oled -> scroll -> envpro -> asr -> beeper -> sd -> zigbee -> time -> health -> wifi -> ota_guard",
+    "  ok   event_log first; CORE band precedes RADIO band — pump-safety ordering holds",
+    "── test/host/test_registry_order.py: ok",
+    "ok    test/host/test_registry_order.py",
+    "tests: 1 files, 0 new failures"
+   ]
+  }
+ ],
+ "result": "pass",
+ "reasons": []
+}
